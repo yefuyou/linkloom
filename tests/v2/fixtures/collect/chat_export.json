@@ -1,0 +1,4 @@
+{"cwd": "@@B@@", "session_id": "export-1", "messages": [
+  {"role": "user", "content": "Exported question", "timestamp": "2025-03-04T10:00:00Z", "id": "ex-1"},
+  {"role": "assistant", "content": "Exported answer", "timestamp": "2025-03-04T10:00:05Z", "id": "ex-2"}
+]}
