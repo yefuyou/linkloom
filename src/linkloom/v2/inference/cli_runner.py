@@ -32,6 +32,8 @@ _ENV_ALLOW = frozenset(
         "PATH", "HOME", "USER", "LOGNAME", "LANG", "TERM", "TMPDIR", "SHELL",
         "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
         "CLAUDE_CONFIG_DIR", "CODEX_HOME",
+        # Internal Dream run marker so collectors can skip LinkLoom's own CLI sessions.
+        "LINKLOOM_V2_INTERNAL_RUN_ID",
         # Windows basics needed to start processes (no secrets).
         "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP",
         "USERPROFILE", "APPDATA", "LOCALAPPDATA",
@@ -55,6 +57,8 @@ _LOGIN_MARKERS = tuple(
 )
 _FENCE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?```", re.DOTALL | re.IGNORECASE)
 _EXCERPT_LIMIT = 300
+# Flags that stop the CLI from writing this internal session to disk (print/exec mode only).
+_NO_PERSIST_FLAGS = {"claude": "--no-session-persistence", "codex": "--ephemeral"}
 
 
 def sanitized_env(source: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -128,6 +132,8 @@ class CliRunner:
         executable: str | os.PathLike[str] | None = None,
         extra_env: Mapping[str, str] | None = None,
         env: Mapping[str, str] | None = None,
+        cwd: str | os.PathLike[str] | None = None,
+        no_persist: bool = False,
     ) -> None:
         if cli not in SUPPORTED_CLIS:
             raise ValueError(f"Unsupported CLI {cli!r}")
@@ -135,6 +141,8 @@ class CliRunner:
         self._executable = str(executable) if executable is not None else None
         self._extra_env = dict(extra_env or {})
         self._env = env
+        self._cwd = cwd
+        self._no_persist = no_persist
 
     def resolve_executable(self) -> str | None:
         """Absolute path of the executable, or None if not installed."""
@@ -148,19 +156,30 @@ class CliRunner:
     def available(self) -> bool:
         return self.resolve_executable() is not None
 
-    def run(self, prompt: str, *, json_schema: dict | None = None, timeout_s: float = 300) -> RunResult:
+    def run(
+        self,
+        prompt: str,
+        *,
+        json_schema: dict | None = None,
+        timeout_s: float = 300,
+        cwd: str | os.PathLike[str] | None = None,
+        no_persist: bool | None = None,
+    ) -> RunResult:
+        """Run the CLI. ``cwd`` overrides the constructor value; ``no_persist=True`` adds the CLI's no-disk-session flag."""
         exe = self.resolve_executable()
         if exe is None:
             raise CLINotInstalledError(f"{self.name} CLI is not installed or not executable")
+        run_cwd = self._cwd if cwd is None else cwd
+        persist_off = self._no_persist if no_persist is None else no_persist
         schema_file: str | None = None
         try:
             if json_schema is not None and self.name == "codex":
                 fd, schema_file = tempfile.mkstemp(prefix="linkloom-schema-", suffix=".json")
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
                     json.dump(json_schema, fh)
-            argv = self._argv(exe, json_schema, schema_file)
+            argv = self._argv(exe, json_schema, schema_file, no_persist=persist_off)
             start = time.monotonic()
-            stdout, stderr, code = self._execute(argv, prompt, timeout_s)
+            stdout, stderr, code = self._execute(argv, prompt, timeout_s, cwd=run_cwd)
             duration_ms = int((time.monotonic() - start) * 1000)
         finally:
             if schema_file:
@@ -169,23 +188,33 @@ class CliRunner:
             self._raise_failure(stdout, stderr, code)
         return self._parse(stdout, stderr, json_schema is not None, duration_ms)
 
-    def _argv(self, exe: str, json_schema: dict | None, schema_file: str | None) -> list[str]:
+    def _argv(
+        self, exe: str, json_schema: dict | None, schema_file: str | None, *, no_persist: bool = False
+    ) -> list[str]:
         # A .py file cannot be executed directly on Windows (and may lack +x elsewhere).
         prefix = [sys.executable, exe] if exe.lower().endswith(".py") else [exe]
-        return prefix + self._cli_args(json_schema, schema_file)
+        return prefix + self._cli_args(json_schema, schema_file, no_persist=no_persist)
 
-    def _cli_args(self, json_schema: dict | None, schema_file: str | None) -> list[str]:
+    def _cli_args(
+        self, json_schema: dict | None, schema_file: str | None, *, no_persist: bool = False
+    ) -> list[str]:
         if self.name == "claude":
             argv = ["-p", "--output-format", "json"]
             if json_schema is not None:
                 argv += ["--json-schema", json.dumps(json_schema)]
+            if no_persist:
+                argv.append(_NO_PERSIST_FLAGS["claude"])
             return argv
         argv = ["exec"]
+        if no_persist:
+            argv.append(_NO_PERSIST_FLAGS["codex"])
         if schema_file:
             argv += ["--output-schema", schema_file]
         return argv + ["-"]
 
-    def _execute(self, argv: list[str], prompt: str, timeout_s: float) -> tuple[str, str, int]:
+    def _execute(
+        self, argv: list[str], prompt: str, timeout_s: float, *, cwd: str | os.PathLike[str] | None = None
+    ) -> tuple[str, str, int]:
         extra = {k: v for k, v in self._extra_env.items() if _allowed_name(k, allow_test_prefix=True)}
         env = sanitized_env(self._env) | extra
         popen_kwargs: dict = (
@@ -200,6 +229,7 @@ class CliRunner:
             text=True,
             encoding="utf-8",
             errors="replace",
+            cwd=None if cwd is None else os.fspath(cwd),
             **popen_kwargs,
         )
         try:
@@ -252,11 +282,16 @@ class CliDreamRunner:
         executables: Mapping[str, str | os.PathLike[str]] | None = None,
         extra_env: Mapping[str, str] | None = None,
         env: Mapping[str, str] | None = None,
+        cwd: str | os.PathLike[str] | None = None,
+        no_persist: bool = False,
     ) -> None:
         self.order = parse_order(order, env)
         executables = executables or {}
         self._runners = {
-            cli: CliRunner(cli, executable=executables.get(cli), extra_env=extra_env, env=env) for cli in self.order
+            cli: CliRunner(
+                cli, executable=executables.get(cli), extra_env=extra_env, env=env, cwd=cwd, no_persist=no_persist
+            )
+            for cli in self.order
         }
 
     def select(self) -> CliRunner:
@@ -269,8 +304,16 @@ class CliDreamRunner:
     def available(self) -> bool:
         return any(r.available() for r in self._runners.values())
 
-    def run(self, prompt: str, *, json_schema: dict | None = None, timeout_s: float = 300) -> RunResult:
-        return self.select().run(prompt, json_schema=json_schema, timeout_s=timeout_s)
+    def run(
+        self,
+        prompt: str,
+        *,
+        json_schema: dict | None = None,
+        timeout_s: float = 300,
+        cwd: str | os.PathLike[str] | None = None,
+        no_persist: bool | None = None,
+    ) -> RunResult:
+        return self.select().run(prompt, json_schema=json_schema, timeout_s=timeout_s, cwd=cwd, no_persist=no_persist)
 
 
 def select_runner(

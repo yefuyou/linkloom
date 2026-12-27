@@ -259,3 +259,91 @@ def test_fake_runner() -> None:
     with pytest.raises(RuntimeError):
         fake.run("r")
     assert [c.prompt for c in fake.calls] == ["p", "q", "r"]
+
+
+def test_internal_run_id_passes_allowlist_but_secrets_stay_stripped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LINKLOOM_V2_INTERNAL_RUN_ID", "dream-from-env")
+    monkeypatch.setenv("LINKLOOM_V2_INTERNAL_TOKEN", "leak")
+    rec = tmp_path / "rec.json"
+    extra = {
+        "LINKLOOM_V2_INTERNAL_RUN_ID": "dream-42",
+        "LINKLOOM_V2_OTHER": "drop",
+        "OPENAI_API_KEY": "leak",
+        "FAKE_CLI_MODE": "success",
+        "FAKE_CLI_RECORD": str(rec),
+    }
+    CliRunner("claude", executable=FAKE, extra_env=extra).run("x")
+    env = json.loads(rec.read_text())["env"]
+    assert env["LINKLOOM_V2_INTERNAL_RUN_ID"] == "dream-42"
+    for k in ("LINKLOOM_V2_INTERNAL_TOKEN", "LINKLOOM_V2_OTHER", "OPENAI_API_KEY"):
+        assert k not in env
+    assert sanitized_env({"LINKLOOM_V2_INTERNAL_RUN_ID": "r", "GITHUB_TOKEN": "t"}) == {
+        "LINKLOOM_V2_INTERNAL_RUN_ID": "r"
+    }
+
+
+def test_internal_run_id_inherited_from_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("LINKLOOM_V2_INTERNAL_RUN_ID", "dream-env")
+    rec = tmp_path / "rec.json"
+    make(record=rec).run("x")
+    assert json.loads(rec.read_text())["env"]["LINKLOOM_V2_INTERNAL_RUN_ID"] == "dream-env"
+
+
+def test_cwd_defaults_to_parent_process(tmp_path: Path) -> None:
+    rec = tmp_path / "rec.json"
+    make(record=rec).run("x")
+    assert Path(json.loads(rec.read_text())["cwd"]).resolve() == Path.cwd().resolve()
+
+
+def test_cwd_constructor_and_run_override(tmp_path: Path) -> None:
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    rec = tmp_path / "rec.json"
+    runner = CliRunner(
+        "codex", executable=FAKE, extra_env={"FAKE_CLI_MODE": "success", "FAKE_CLI_RECORD": str(rec)}, cwd=a
+    )
+    runner.run("x")
+    assert Path(json.loads(rec.read_text())["cwd"]).resolve() == a.resolve()
+    runner.run("x", cwd=b)
+    assert Path(json.loads(rec.read_text())["cwd"]).resolve() == b.resolve()
+
+
+def test_dispatcher_forwards_cwd(tmp_path: Path) -> None:
+    work = tmp_path / "isolated"
+    work.mkdir()
+    rec = tmp_path / "rec.json"
+    runner = CliDreamRunner(
+        "claude",
+        executables={"claude": FAKE},
+        extra_env={"FAKE_CLI_MODE": "plain_json", "FAKE_CLI_RECORD": str(rec)},
+        cwd=work,
+    )
+    runner.run("x")
+    assert Path(json.loads(rec.read_text())["cwd"]).resolve() == work.resolve()
+
+
+NO_PERSIST = {"claude": "--no-session-persistence", "codex": "--ephemeral"}
+
+
+_BOTH_NO_PERSIST = set(NO_PERSIST.values())
+
+
+@pytest.mark.parametrize("cli", ["claude", "codex"])
+def test_no_persist_flag_only_when_requested(cli: str, tmp_path: Path) -> None:
+    rec = tmp_path / "rec.json"
+    make(cli, record=rec).run("x", json_schema=SCHEMA)
+    argv = json.loads(rec.read_text())["argv"]
+    assert not _BOTH_NO_PERSIST & set(argv)
+    assert argv[-1] == "-" if cli == "codex" else argv[:3] == ["-p", "--output-format", "json"]
+
+    make(cli, record=rec).run("x", json_schema=SCHEMA, no_persist=True)
+    argv = json.loads(rec.read_text())["argv"]
+    assert NO_PERSIST[cli] in argv
+    if cli == "codex":
+        assert argv[0] == "exec" and argv[-1] == "-"
+
+    CliRunner(cli, executable=FAKE, extra_env={"FAKE_CLI_RECORD": str(rec)}, no_persist=True).run("x")
+    assert NO_PERSIST[cli] in json.loads(rec.read_text())["argv"]

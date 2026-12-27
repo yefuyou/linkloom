@@ -20,7 +20,8 @@ if schema_file:
 if record:
     with open(record, "w", encoding="utf-8") as fh:
         json.dump({"argv": sys.argv[1:], "stdin": stdin, "env": dict(os.environ),
-                   "schema_file": schema_file, "schema_text": schema_text}, fh)
+                   "schema_file": schema_file, "schema_text": schema_text,
+                   "cwd": os.getcwd()}, fh)
 
 claude = "--output-format" in sys.argv
 payload = {"answer": 42}
