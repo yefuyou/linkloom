@@ -1,11 +1,12 @@
 # LinkLoom v2 Spec：无感 Dreaming 记忆引擎与演变看板
 
-> **版本**：Dreaming Spec v2.0 · 2026-12-27  
+> **版本**：Dreaming Spec v2.1 · 2026-12-27  
 > **性质**：产品与工程实施基线。描述目标设计，**不是**已完成实现的声明。  
-> **代码核查快照**：`master` = `9de6c61a5af85f04f2c1839ad5083ae42f25a223`。下文所有仓库路径均按该快照核对。  
+> **代码核查快照**：`master` = `9de6c61a5af85f04f2c1839ad5083ae42f25a223`。下文所有**现有**仓库路径均按该快照核对。  
 > **与旧 Spec 的关系**：[`docs/specs/linkloom-v2-final-spec.md`](linkloom-v2-final-spec.md)（2026-11-19）记录的是会议决策工作台方向。本文件取代其作为 **当前产品方向**；旧文件保留为历史基线，本 PR 不改写、不删除。  
-> **实施拆分**：并行任务、文件所有权与验收见 [`docs/specs/linkloom-v2-roadmap.md`](linkloom-v2-roadmap.md)。  
-> **本轮操作**：只新增上述两份文档。不改 Python 源码，不删除现有模块，不跑收费模型。
+> **实施拆分**：与 GitHub Issues 一一对应，见 [`docs/specs/linkloom-v2-roadmap.md`](linkloom-v2-roadmap.md) 与跟踪 Issue [#163](https://github.com/yefuyou/linkloom/issues/163)。子 Issue 为 `#153`–`#161`。  
+> **v2 包根**：`src/linkloom/v2/`。  
+> **本轮操作**：只更新上述两份文档。不改 Python 源码，不删除现有模块，不跑收费模型。
 
 ---
 
@@ -80,32 +81,10 @@ v1 里仍然值钱、应复用的是时序与溯源，不是会议产品壳：
 
 1. LinkLoom 内置一条可复制的 **Web Chat Memory Export Prompt**（覆盖 ChatGPT、Claude 网页端等封闭聊天工具）。
 2. 用户把 Prompt 发给旧助手，得到结构化导出文本。
-3. 执行 `linkloom import <file>`（**目标命令**；`master` 上 `src/linkloom/cli.py` 尚无 `import` 子命令。现有子命令为 `scan` / `ask` / `connect` / `run` / `trace` / `agent` / `memory` / `eval`）。
-4. 导入文本经确定性脱敏后写入 L2，再触发一次 Dream，生成 Snapshot v1 与 L0。
+3. 执行 `linkloom prompt` 复制提示词，再用 `linkloom import <file>` 导入（**目标命令**，由 [#155](https://github.com/yefuyou/linkloom/issues/155) 实现并注册到 `src/linkloom/v2/cli.py`。`master` 上 `src/linkloom/cli.py` 现有子命令为 `scan` / `ask` / `connect` / `run` / `trace` / `agent` / `memory` / `eval`）。
+4. 导入文本经确定性脱敏后写入 L2，并生成初始 Snapshot 与 L0。
 
-导出 Prompt 必须要求对方输出固定 Markdown/JSON 块，至少包含：稳定事实、偏好、进行中项目、已否定/已过时事项、相对时间原文。禁止让旧助手「自由发挥成一篇回忆录」。导入器只接受该 schema；无法解析则失败，不静默截断成摘要。
-
-建议的 Prompt 骨架（实现时可微调措辞，不可改字段契约）：
-
-```text
-请把你长期记住的、关于我的信息导出为下面这个 JSON，不要补充你不确定的内容。
-未知字段用 null。相对时间保持原文，并尽量给出你依据的对话日期。
-
-{
-  "schema": "linkloom.memory_export.v1",
-  "exported_at": "<ISO-8601>",
-  "source_assistant": "<chatgpt|claude|other>",
-  "items": [
-    {
-      "kind": "preference|profile|project|decision|constraint|other",
-      "statement": "<一条事实>",
-      "status": "current|outdated|uncertain",
-      "time_expression": "<原文相对或绝对时间，可空>",
-      "as_of": "<YYYY-MM-DD 或 null>"
-    }
-  ]
-}
-```
+导出 Prompt 必须要求对方按固定分节输出，至少包含 `## Profile` / `## Preferences` / `## Projects` / `## Decisions` / `## Timeline`。每条带内容、大致时间（如已知）、是否仍然有效、来源说明。禁止编造；不确定就写 unknown。中英文各一份。导入器同时接受该结构化导出、松散 Markdown / 纯文本，以及 JSON 数组。解析失败的片段不得静默丢弃，须计入报告并把原文保留到 L2。实现细节以 [#155](https://github.com/yefuyou/linkloom/issues/155) 为准。
 
 ### 2.2 Zero-API-Key 默认
 
@@ -113,8 +92,8 @@ Dreaming 默认调用用户本机**已经登录**的 CLI Agent，例如 `claude`
 
 | 后端 | 何时使用 |
 |---|---|
-| Local CLI Agent（默认） | 日常 Daemon Dreaming |
-| 标准 API Provider（可选） | CI、批量 Eval、本机 CLI 不可用时的显式 opt-in |
+| Local CLI Agent（默认） | 日常 Dreaming，由 [#154](https://github.com/yefuyou/linkloom/issues/154) 的 `src/linkloom/v2/inference/` 调用 |
+| 标准 API Provider（可选） | 仅当显式配置（如 `LINKLOOM_V2_RUNNER=api`）时用于 CI / 批量 Eval。CLI 失败不得静默退回 API |
 
 `master` 已有 Provider 边界，可供 Eval / CI 复用，而不是日常默认：
 
@@ -128,20 +107,20 @@ CLI 不可用、未登录、或 JSON 校验失败时：Dream 记失败，**不�
 
 三条入口，全部先脱敏再进 L2：
 
-1. **本地 CLI 会话日志（JSONL）**：扫描 Claude Code / Codex CLI / Grok Build 的本机会话文件，按 inode/offset 或内容 hash 做增量。
-2. **Drop-in folder**：用户把导出文本、笔记、补丁说明丢进约定目录，Daemon 摄入后移到 processed/。
-3. **MCP / CLI Plugin hooks**：Agent 在会话中可调用记忆工具；hook 只追加 Episode，不直接改 L1 权威记录。
+1. **本地 CLI 会话日志（JSONL）**：由 [#156](https://github.com/yefuyou/linkloom/issues/156) 扫描 Claude Code（默认 `~/.claude/projects/**/*.jsonl`）与 Codex CLI（默认 `~/.codex/sessions/**/*.jsonl`），按 offset / 内容 hash 做增量。源日志只读。
+2. **Drop-in folder**：默认 `~/.linkloom/v2/inbox/`。处理后移到 `inbox/processed/`。
+3. **MCP / CLI Plugin hooks**：由 [#159](https://github.com/yefuyou/linkloom/issues/159) 提供 Claude Code / Codex / Grok Build 模板。hook 只追加 Episode 或触发 `collect` / `dream`，不直接改 L1 权威记录。
 
-`master` 的 MCP 入口是 `src/linkloom/mcp_server.py`（`python -m linkloom.mcp_server`），当前为**只读**四工具：`ask`、`list_decisions`、`get_decision_history`、`list_tasks`，且绑定会议 Workspace。v2 在同一 stdio 骨架上扩展记忆工具，不另起一套协议栈。
+`master` 的 MCP 入口是 `src/linkloom/mcp_server.py`（`python -m linkloom.mcp_server`），当前为**只读**四工具：`ask`、`list_decisions`、`get_decision_history`、`list_tasks`，且绑定会议 Workspace。v2 在同一 stdio 骨架上扩展可读写记忆工具；实现落在 `src/linkloom/v2/mcp/`，`mcp_server.py` 只允许最小挂载改动。
 
 ### 2.4 确定性 Secret Redaction
 
-任何字节进入 L2 之前，必须经过确定性脱敏。复用并扩展：
+任何字节进入 L2 之前，必须经过确定性脱敏。v2 实现位于 `src/linkloom/v2/security/redaction.py`（[#154](https://github.com/yefuyou/linkloom/issues/154)），只读复用现有规则：
 
 - `src/linkloom/memory/redaction.py`：`sk-`、`gh[pousr]_`、`AKIA…`、PEM private key、Bearer token 等
 - `src/linkloom/observability/redaction.py`：trace 侧 allowlist 脱敏
 
-规则：命中则替换为稳定占位符（保留类型，不保留秘密）；脱敏发生在哈希计算之前还是之后必须固定——**L2 `content_sha256` 对脱敏后正文计算**，避免秘密进入可复制存储。原始秘密不得写入 Snapshot、Changelog、L0、MCP 返回或 Dashboard。
+规则：命中则替换为稳定占位符（保留类型，不保留秘密）；脱敏发生在哈希计算之前还是之后必须固定——**L2 `content_hash` 对脱敏后正文计算**，避免秘密进入可复制存储。原始秘密不得写入 Snapshot、Changelog、L0、MCP 返回或 Dashboard。字段名以 [#153](https://github.com/yefuyou/linkloom/issues/153) Schema 为准。
 
 ---
 
@@ -181,7 +160,7 @@ Pin 住的条目优先留在 L0；仍超预算则拒绝该次 Dream，而不是�
 
 ### 3.2 L1 Bi-Temporal Structured Graph + SQLite FTS5
 
-`master` **没有** SQLite FTS5 用法。v2 新建 L1 存储，不把 FTS5 塞进现有会议库表凑合。
+`master` **没有** SQLite FTS5 用法。v2 在 `src/linkloom/v2/` 新建 L1 存储（默认库文件 `~/.linkloom/v2/memory.db`），不把 FTS5 塞进现有会议库表凑合。Schema 由 [#153](https://github.com/yefuyou/linkloom/issues/153) 落地。
 
 每条 L1 记录至少包含：
 
@@ -212,7 +191,7 @@ L2 只追加、不原地改写。一条 Episode 是一次会话切片或一次�
 
 - `episode_id`、`source_kind`（`cli_jsonl` / `dropin` / `mcp` / `import`）
 - `source_path`、`session_id`、`captured_at`
-- 脱敏后正文、`content_sha256`
+- 脱敏后正文、`content_hash`
 - 行号范围；能定位到源文件时保留原始 path
 - 采集游标（JSONL offset 或文件 hash），保证增量不重不漏
 
@@ -264,8 +243,8 @@ L1 每条记忆必须能沿 provenance 回到 L2，形成类似 `git blame` 的�
 
 ### 4.5 Rollback 与 Pin
 
-- `rollback <snapshot_id>`：把 HEAD 事务性地切到任意历史 Snapshot。L2 不删。切回后的查询、L0、MCP 预加载必须与该 Snapshot 一致。
-- `pin <record_id>`：该记录不被后续 Dream `SUPERSEDE` / `DISCARD` / 降级移出保护范围。解除 Pin 是显式操作。
+- `linkloom rollback <snapshot_id>`（[#158](https://github.com/yefuyou/linkloom/issues/158)）：把目标快照状态复制为一个**新** Snapshot（`trigger=rollback`），历史快照全部保留。L2 不删。回滚后的查询、L0、MCP 预加载必须与目标 Snapshot 一致。
+- `linkloom pin` / `unpin`：pinned 节点不可被后续 Dream 自动 `SUPERSEDE` 或 `DEMOTE`。解除 Pin 是显式操作。
 - 失败 Dream、校验失败、预算失败：HEAD 不动。
 
 这两项是 v2 取代「逐条审批」的人控面，必须能在 CLI、MCP、Dashboard 三处到达同一存储事务。
@@ -282,7 +261,7 @@ L1 每条记忆必须能沿 provenance 回到 L2，形成类似 `git blame` 的�
 - 页面：`src/linkloom/ui/static/product.html`、`product.js`、`tasks.html`
 - Trace：`src/linkloom/observability/`、CLI `trace show` / `trace summary`
 
-v2 Dashboard **不复用会议审核信息架构**。可以复用本地 HTTP 服务与静态资源托管方式，但页面职责必须换成下面四块：
+v2 Dashboard **不复用会议审核信息架构**。实现位于 `src/linkloom/v2/dashboard/`，启动命令为 `linkloom dashboard`（[#160](https://github.com/yefuyou/linkloom/issues/160)），只绑定 `127.0.0.1`。页面职责必须换成下面四块：
 
 1. **演变时间线**：想法、偏好、代码/架构决策如何从旧结论走到当前；每条能跳到 L2 原文。
 2. **Dream Snapshot Diff**：一次 Dream 的 `SUPERSEDE` / `COEXIST` / `DISCARD` / 时间归一化 / L0 升降级。
@@ -295,7 +274,7 @@ v2 Dashboard **不复用会议审核信息架构**。可以复用本地 HTTP 服
 
 ## 6. 仓库复用与清理计划
 
-本 Spec PR **只写计划，不删代码**。后续实现按 Roadmap 执行；删除前仍遵守仓库「先列清单」的纪律。`master` 上不存在 `src/linkloom/orchestration/`（该包在未合入的 `feat/multi-agent` 上）。清理叙述以 `master` 实有路径为准。
+本 Spec PR **只写计划，不删代码**。归档由 Wave 0 的 [#153](https://github.com/yefuyou/linkloom/issues/153) 执行：把会议待办、强人工审批 UI、Glossary **移动**到 `legacy/`，保留 git 历史。`indexing/` 与 `retrieval_v2/` 必须原样保留。`master` 上不存在 `src/linkloom/orchestration/`（该包在未合入的 `feat/multi-agent` 上）。清理叙述以 `master` 实有路径为准。
 
 ### 6.1 直接复用
 
@@ -320,9 +299,9 @@ v2 Dashboard **不复用会议审核信息架构**。可以复用本地 HTTP 服
 | `src/linkloom/rerank/` | 同上；Baseline A 若启用 rerank 必须在报告里单列 |
 | `scripts/run_retrieval_v2_benchmark.py`、`scripts/bench_rerank.py` | 保留为对照工具 |
 
-### 6.3 归档 / 剥离（实现阶段，非本 PR）
+### 6.3 归档 / 剥离（由 `#153` 执行，非本 PR）
 
-这些是 v1 会议产品枝蔓，不应继续定义 v2 主线：
+这些是 v1 会议产品枝蔓，不应继续定义 v2 主线。`#153` 将它们移动到 `legacy/`，并附 `legacy/README.md`：
 
 - 会议待办抽取：`src/linkloom/semantic_ingestion/meeting_tasks_v2.py`、`meeting_tasks_v3.py`、`src/linkloom/tasks/`
 - 强人工审批 UI：`src/linkloom/ui/meeting_task_review.py`、`src/linkloom/ui/task_review.py`、`src/linkloom/ui/static/product-task-review.js`、`src/linkloom/ui/static/tasks.html`
@@ -330,16 +309,21 @@ v2 Dashboard **不复用会议审核信息架构**。可以复用本地 HTTP 服
 - 会议产品页：`src/linkloom/ui/static/product.html` 的会议 / 待办 / 决定导航
 - 未合入 `master` 的远程分支 `feat/multi-agent`：不作为 v2 依赖
 
-归档不等于立刻从 git 历史抹掉。先让 v2 主路径不再 import 它们，再单开清理任务。
+归档是移动，不是从 git 历史抹掉。`indexing/` 与 `retrieval_v2/` 不在归档范围内。
 
 ### 6.4 需要新建
 
-- Web Chat Memory Export Prompt 与 `linkloom import`
-- 本机 CLI Dreaming 后端（structured JSON）
-- JSONL 采集、drop-in folder、MCP / Plugin hooks
-- L0 / L1 / L2 存储与 Snapshot / Changelog / Pin / Rollback
-- 可渐进披露的 MCP 记忆工具
-- Memory Evolution Dashboard
+全部落在 `src/linkloom/v2/`（评测另含 `benchmarks/v2_dreaming_ablation/`）：
+
+- `#153`：包骨架、Schema、`store.py`、CLI 注册表
+- `#154`：`inference/` 本机 CLI Dreaming 后端与 `security/` 脱敏
+- `#155`：`coldstart/` 导出提示词与 `linkloom import`
+- `#156`：`collect/` JSONL 采集与 drop-in
+- `#157`：`retrieval/` 无向量渐进披露与 blame
+- `#158`：`dreaming/` 巩固引擎、Pin、Rollback
+- `#159`：`mcp/` 可读写记忆工具与 `plugins/` 模板
+- `#160`：`dashboard/` 记忆演变看板
+- `#161`：`eval/` 三路消融套件
 
 ---
 
@@ -358,7 +342,7 @@ v2 Dashboard **不复用会议审核信息架构**。可以复用本地 HTTP 服
 ### 7.2 数据
 
 - LongMemEval 的 **Knowledge Update** 与 **Temporal Reasoning** 子集。仓库已有 Oracle 对照记录：[`benchmarks/memoryagentbench/longmemeval-oracle.md`](../../benchmarks/memoryagentbench/longmemeval-oracle.md)。该 50 题（知识更新 25 + 时间推理 25）**已经用过**，只可用于诊断或开发，不得重新包装成未触碰保留集成绩。
-- 另建一组 **Coding Agent 多会话演进** 样本：架构改口、命名规范变更、临时调试噪音。合成集与真实会话集分目录存放。
+- 另建一组 **Coding Agent 多会话演进** 样本：架构改口、命名规范变更、临时调试噪音。由 [#161](https://github.com/yefuyou/linkloom/issues/161) 放在 `benchmarks/v2_dreaming_ablation/fixtures/`。合成集与真实会话集分目录存放。
 
 ### 7.3 指标
 
@@ -406,5 +390,5 @@ v2 Dashboard **不复用会议审核信息架构**。可以复用本地 HTTP 服
 ## 10. 文档与实现边界
 
 - 当前产品方向以本文件为准。
-- 并行实施以 [`linkloom-v2-roadmap.md`](linkloom-v2-roadmap.md) 的 Wave、文件所有权与验收为准。
+- 并行实施以 [`linkloom-v2-roadmap.md`](linkloom-v2-roadmap.md) 与 Issues [#163](https://github.com/yefuyou/linkloom/issues/163)、[#153](https://github.com/yefuyou/linkloom/issues/153)–[#161](https://github.com/yefuyou/linkloom/issues/161) 的 Wave、文件所有权与验收为准。编号冲突时以 Issue 为准。
 - 任何实现 PR 必须列出 `REUSE / EXTEND / NEW / ARCHIVE` 路径，并保持 Baseline A 代码可运行，直到三路评测完成。

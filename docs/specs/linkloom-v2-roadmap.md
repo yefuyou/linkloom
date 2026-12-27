@@ -1,384 +1,423 @@
 # LinkLoom v2 Parallel Implementation Roadmap
 
-> **版本**：Roadmap v2.0 · 2026-12-27  
+> **版本**：Roadmap v2.1 · 2026-12-27  
 > **依据 Spec**：[`docs/specs/linkloom-v2-dreaming-spec.md`](linkloom-v2-dreaming-spec.md)  
+> **跟踪 Issue**：[#163](https://github.com/yefuyou/linkloom/issues/163)  
 > **代码核查快照**：`master` = `9de6c61a5af85f04f2c1839ad5083ae42f25a223`  
-> **目标**：把 v2 拆成 9 个文件所有权互斥的小任务（`v2-01` … `v2-09`），让多个 AI coding bot 在 Wave 1（4 路并行）和 Wave 2（3 路并行）同时开工，合并冲突面尽量小。  
-> **本文件不授权删代码。** 归档会议模块是后续独立清理，不在这 9 个任务里执行删除。
+> **口径**：本文与 GitHub Issues `#153`–`#163` **一一对应**。`v2-0x` 编号、Wave、依赖、包路径以对应 Issue 正文为准。若本文与 Issue 正文冲突，以 Issue 正文为准，并先改文档再开工。  
+> **本 Spec PR 不改代码、不删模块。** 会议待办 / 审批 UI / Glossary 的归档由 [#153](https://github.com/yefuyou/linkloom/issues/153) 执行，移动到 `legacy/`，不是本文件直接授权删除。
 
 ---
 
 ## 0. 怎么用这份 Roadmap
 
-1. 先读 Spec，再认领一个 `v2-0x`。
-2. 只改该任务「独占写入」列出的路径。需要读其他模块可以，禁止顺手改别人的文件。
-3. 跨任务契约以本文第 3 节的共享类型为准。Wave 1 允许用内存 Fake 实现对方尚未落地的接口。
-4. 每个任务自带离线单测。不跑收费 Provider。本机 CLI Dreaming 在单测里用 Fake runner。
-5. 一个任务对应一个 Issue、一条实现分支、一个 PR。不要把两个 `v2-0x` 揉进同一个 PR。
+1. 先读 Spec，再打开对应 GitHub Issue。认领单位是 **Issue 编号**，不是旧草稿里的同名 `v2-0x`。
+2. 只改该 Issue「改动边界」列出的路径。需要读其他模块可以，禁止顺手改别人的文件。
+3. 共享入口 `src/linkloom/v2/cli.py`、`src/linkloom/v2/__init__.py`、`pyproject.toml` 只由 [#153](https://github.com/yefuyou/linkloom/issues/153) 预留注册点。其他 Issue 通过注册接入，不改这些文件。
+4. 每个任务自带离线确定性单测。不跑真实模型或真实 `claude` / `codex`。Dreaming 单测使用 fake `DreamRunner`。
+5. 一个 Issue 对应一条实现分支、一个 PR。PR 用 `Closes #N` 关联，并贴出实际测试命令与结果。
+6. 基线从 `master` 拉出，建议开发分支名 `feat/v2-dreaming`。不要基于未合并的 `feat/multi-agent`（PR #127）。
 
-共享禁区（所有任务都不得改，除非该任务被明确列为所有者）：
+共享禁区（除非该 Issue 被明确列为所有者）：
 
 - `src/linkloom/indexing/`
 - `src/linkloom/retrieval_v2/`
 - `src/linkloom/rerank/`
 - `src/linkloom/decision_memory/`
-- `src/linkloom/tasks/`
-- `src/linkloom/ui/static/product.html`、`product.js`、`tasks.html`
-- `docs/specs/linkloom-v2-final-spec.md`
+- `src/linkloom/v2/schema.py`、`src/linkloom/v2/store.py`（仅 [#153](https://github.com/yefuyou/linkloom/issues/153) 可写）
+- `src/linkloom/v2/cli.py`、`src/linkloom/v2/__init__.py`（仅 [#153](https://github.com/yefuyou/linkloom/issues/153) 可写）
 
-Baseline A 必须保持可 import、可跑旧检索测试。
+Baseline A 必须保持可 import、可跑旧检索测试。`indexing/` 与 `retrieval_v2/` 不得被移动或修改。
 
 ---
 
-## 1. 依赖 DAG
+## 1. Issue 对照表
+
+| Issue | ID | Wave | 标题 | 前置 |
+|---|---|---|---|---|
+| [#163](https://github.com/yefuyou/linkloom/issues/163) | Roadmap | — | `[v2 Roadmap] LinkLoom v2：无感 Dreaming 记忆引擎与记忆演变看板` | — |
+| [#153](https://github.com/yefuyou/linkloom/issues/153) | `v2-01` | 0 | 底座瘦身与 L0/L1/L2 双时间线快照 SQLite Schema | 无 |
+| [#154](https://github.com/yefuyou/linkloom/issues/154) | `v2-02` | 1 | 零 API Key 的本机 CLI 推理后端与 Secret 脱敏中间件 | `#153` |
+| [#155](https://github.com/yefuyou/linkloom/issues/155) | `v2-03` | 1 | 60 秒冷启动：内置网页 Chat 记忆导出提示词与 `linkloom import` | `#153` |
+| [#156](https://github.com/yefuyou/linkloom/issues/156) | `v2-04` | 1 | 本地 CLI 会话日志静默采集器（Claude Code / Codex JSONL + 丢入目录） | `#153`；脱敏接口对接 `#154` |
+| [#157](https://github.com/yefuyou/linkloom/issues/157) | `v2-05` | 1 | 无向量 L0/L1/L2 渐进披露检索引擎与 Provenance Blame | `#153` |
+| [#158](https://github.com/yefuyou/linkloom/issues/158) | `v2-06` | 2 | Git 式离线自动 Dreaming 巩固引擎（冲突三分类、时间归一化、衰减与回滚/锁定） | `#153`、`#154` |
+| [#159](https://github.com/yefuyou/linkloom/issues/159) | `v2-07` | 2 | 可读写 MCP Server 与本地 CLI 插件/Hook 打包 | `#156`、`#157`、`#158` |
+| [#160](https://github.com/yefuyou/linkloom/issues/160) | `v2-08` | 2 | 记忆演变看板（本地 Web UI：想法/代码时间线、Dream Diff、L0 预算、一键 Pin/Rollback） | `#157`、`#158` |
+| [#161](https://github.com/yefuyou/linkloom/issues/161) | `v2-09` | 3 | 三组消融对照评测套件（旧版混合 RAG vs 无 Dreaming 直存 vs v2 无向量 Dreaming） | `#157`、`#158` |
+
+---
+
+## 2. 依赖 DAG
 
 ```text
-Wave 1（4 路并行，无互依）
-  v2-01 L2 Episode Store + Redaction
-  v2-02 L1 Bi-Temporal Graph + FTS5
-  v2-03 L0 Hot Index
-  v2-04 Ingest Adapters + Export Prompt + import 库
+Wave 0（先单独完成并合并）
+  #153  [v2-01]  底座瘦身 + src/linkloom/v2/ Schema / store / CLI 注册表
 
-Wave 2（3 路并行；各自只依赖 Wave 1 契约，不互相改文件）
-  v2-05 Dreaming Engine          依赖 v2-01, v2-02, v2-03
-  v2-06 Snapshot Pin/Rollback    依赖 v2-02, v2-03
-  v2-07 MCP + CLI + Daemon       依赖 v2-01, v2-02, v2-03, v2-04
+Wave 1（#153 合并后 4 路并行）
+  #154  [v2-02]  CLI DreamRunner + Secret 脱敏
+  #155  [v2-03]  导出提示词 + linkloom import
+  #156  [v2-04]  JSONL / drop-in 采集器     （脱敏按 #154 签名对接）
+  #157  [v2-05]  L0/L1/L2 检索 + blame
 
-Wave 3（2 路；建议在 Wave 2 合并后做，也可先对 Fake HEAD 开发）
-  v2-08 Memory Evolution Dashboard   依赖 v2-03, v2-06, v2-07
-  v2-09 Three-Way Ablation Eval      依赖 v2-05, v2-06, v2-07
+Wave 2
+  #158  [v2-06]  Dreaming 引擎 + pin/rollback     依赖 #153 #154
+  #159  [v2-07]  可读写 MCP + Plugin/Hook         依赖 #156 #157 #158
+  #160  [v2-08]  记忆演变看板                     依赖 #157 #158
+
+Wave 3
+  #161  [v2-09]  三组消融评测                     依赖 #157 #158
 ```
 
-Wave 2 的并行前提：`v2-05` 只通过 `v2-06` 将在 Wave 1 之后提供的 Snapshot 写入接口提交结果；在 `v2-06` 合并前，`v2-05` 对 Fake SnapshotStore 单测。`v2-07` 的 Dream 触发同样先打到接口，不把 Dreaming 实现复制一份。
+```text
+#153 (Wave 0)
+ ├─ #154 ─┬─ #156 ──┐
+ │        └─ #158 ──┼─ #159
+ ├─ #155            │
+ └─ #157 ─────┬─────┘
+              ├─ #160
+              └─ #161 (also needs #158)
+```
+
+并行说明（与 [#163](https://github.com/yefuyou/linkloom/issues/163) 一致）：
+
+- `#159` 依赖同在 Wave 2 的 `#158`。建议 `#158` 合并后再启动 `#159`；也可以先按 `#158` 约定接口开发，合并后接线。
+- `#160` 同样依赖 `#158`。`#158` 未合并前，看板只对约定的 `pin` / `rollback` / Changelog 接口开发。
+- `#156` 在 `#154` 未合并时，按 `redact_secrets(text) -> RedactionResult` 做薄适配，并在 PR 注明。
 
 ---
 
-## 2. 任务一览
+## 3. 包根与共享契约
 
-| ID | Wave | 名称 | 并行组 |
-|---|---|---|---|
-| `v2-01` | 1 | L2 Immutable Episode Store 与确定性脱敏 | A |
-| `v2-02` | 1 | L1 双时间线图 + SQLite FTS5 | A |
-| `v2-03` | 1 | L0 Hot Index 与 2000 token 预算 | A |
-| `v2-04` | 1 | 采集适配器、Export Prompt、`import` 库 | A |
-| `v2-05` | 2 | Auto-Dreaming 巩固引擎 | B |
-| `v2-06` | 2 | MemorySnapshot / Changelog / Pin / Rollback | B |
-| `v2-07` | 2 | MCP 记忆工具、CLI 接线、本地 Daemon | B |
-| `v2-08` | 3 | Memory Evolution Dashboard | C |
-| `v2-09` | 3 | 三路消融评测脚手架 | C |
+v2 代码根目录是 **`src/linkloom/v2/`**。不要新建 `src/linkloom/episodes/`、`src/linkloom/l1/`、`src/linkloom/dreaming/`、`src/linkloom/dashboard/` 这类平行包。
+
+| 路径 | 所有者 |
+|---|---|
+| `src/linkloom/v2/__init__.py`、`schema.py`、`store.py`、`models.py`、`cli.py` | `#153` `[v2-01]` |
+| `src/linkloom/v2/inference/`、`src/linkloom/v2/security/` | `#154` `[v2-02]` |
+| `src/linkloom/v2/coldstart/` | `#155` `[v2-03]` |
+| `src/linkloom/v2/collect/` | `#156` `[v2-04]` |
+| `src/linkloom/v2/retrieval/` | `#157` `[v2-05]` |
+| `src/linkloom/v2/dreaming/` | `#158` `[v2-06]` |
+| `src/linkloom/v2/mcp/`、`src/linkloom/v2/plugins/`、`plugins/` | `#159` `[v2-07]` |
+| `src/linkloom/v2/dashboard/` | `#160` `[v2-08]` |
+| `src/linkloom/v2/eval/`、`benchmarks/v2_dreaming_ablation/` | `#161` `[v2-09]` |
+
+数据库：单个本地 SQLite 文件，默认 `~/.linkloom/v2/memory.db`，可用环境变量 `LINKLOOM_V2_DB` 覆盖，启用 WAL。不要写入现有会议库 `~/.linkloom/product.sqlite`。
+
+`#153` 必须暴露、后续 Issue 只调用的存储接口：
+
+```python
+# src/linkloom/v2/store.py
+def connect(db_path: str | None = None) -> sqlite3.Connection: ...
+def init_db(conn) -> None: ...
+def append_episode(conn, episode: Episode) -> str: ...
+def get_head_snapshot(conn) -> Snapshot | None: ...
+def create_snapshot(conn, parent_id, trigger, nodes, edges, l0_entries, changelog) -> str: ...
+```
+
+`src/linkloom/v2/cli.py` 暴露 `register_command(name, handler)` 或等价注册机制。
 
 ---
 
-## 3. 共享契约（先冻结，再并行）
+## 4. Wave 0 · `#153` `[v2-01]`
 
-实现时把下列类型放进各自所有者模块；其他任务只 import，不复制一份。
+**Issue**：https://github.com/yefuyou/linkloom/issues/153  
+**标题**：`[v2-01] 底座瘦身与 L0/L1/L2 双时间线快照 SQLite Schema`
 
-| 契约 | 所有者 | 最小字段 |
-|---|---|---|
-| `Episode` | `v2-01` | `episode_id`, `source_kind`, `source_path`, `session_id`, `captured_at`, `redacted_text`, `content_sha256`, `line_start`, `line_end`, `cursor` |
-| `L1Record` | `v2-02` | `record_id`, `kind`, `subject`, `predicate`, `object`, `valid_time_start`, `valid_time_end`, `recorded_time`, `provenance`, `pin`, `heat` |
-| `L0Index` | `v2-03` | `snapshot_id`, `token_count`, `budget=2000`, `entries[]`（profile / active / pointer） |
-| `IngestBatch` | `v2-04` | `source_kind`, `episodes_ready_for_l2[]`（已脱敏） |
-| `DreamProposal` | `v2-05` | `actions[]`：`SUPERSEDE` \| `COEXIST` \| `DISCARD` \| `NORMALIZE` \| `PROMOTE` \| `DEMOTE` |
-| `MemorySnapshot` / `Changelog` | `v2-06` | `snapshot_id`, `parent_id`, `created_at`, `head`, `changes[]` |
+**目标**
 
-数据库文件建议：`~/.linkloom/v2/memory.sqlite`（实现可配置）。不要写入现有会议库 `~/.linkloom/product.sqlite`。
+1. 把会议待办、强人工审批 UI、Glossary 等枝蔓归档到 `legacy/`。
+2. 建立 `src/linkloom/v2/` 包骨架。
+3. 定义 L2 Episodes / L1 BiTemporalNodes & Edges + FTS5 / L0 HotIndex / 不可变 MemorySnapshot + Changelog 的 SQLite Schema 与迁移。
+4. 提供确定性离线单测。
 
----
+**可以新建 / 修改**
 
-## 4. Wave 1 任务详情
+- `src/linkloom/v2/__init__.py`
+- `src/linkloom/v2/schema.py`
+- `src/linkloom/v2/store.py`
+- `src/linkloom/v2/models.py`
+- `src/linkloom/v2/cli.py`
+- `legacy/` 及被归档模块的移动
+- `tests/v2/test_schema.py`、`tests/v2/conftest.py`
+- `docs/v2/architecture.md`
 
-### `v2-01` L2 Immutable Episode Store 与确定性脱敏
+**归档规则（移动而非删除）**
 
-**目标**：只追加的 L2 仓库；秘密进不了存储。
+- 归档：会议待办抽取（`src/linkloom/semantic_ingestion/meeting_tasks_v2.py`、`meeting_tasks_v3.py`、`src/linkloom/tasks/` 中会议相关）、强人工审批 UI（`src/linkloom/ui/meeting_task_review.py`、`src/linkloom/ui/task_review.py` 等）、Glossary 相关代码（含 `src/linkloom/memory/tier2.py` 的 Glossary 路径、`src/linkloom/ui/feedback_memory.py`）。
+- **必须原样保留**：`src/linkloom/indexing/`、`src/linkloom/retrieval_v2/`。
+- **保留复用**：`src/linkloom/decision_memory/`、`src/linkloom/runtime/checkpoint.py`、`src/linkloom/memory/redaction.py`、`src/linkloom/observability/redaction.py`、`src/linkloom/mcp_server.py`、`benchmarks/memoryagentbench/`。
+- 归档后若旧测试 import 失败：把对应旧测试移到 `legacy/tests/`。`pyproject.toml` 保持 `testpaths = ["tests"]`。不得为了让 CI 变绿而删除或跳过仍在主线的测试。
+- 归档前先跑现有离线测试记录基线，归档后再跑，PR 贴出前后结果。
 
-**独占写入**
+**不要碰**
 
-- 新建 `src/linkloom/episodes/`（`__init__.py`, `models.py`, `store.py`, `redact.py`）
-- 新建 `tests/unit/test_v2_episode_store.py`
-- 新建 `tests/unit/test_v2_episode_redaction.py`
+- `src/linkloom/mcp_server.py`（留给 `#159`）
+- Dreaming、采集器、导入、检索查询、看板、评测代码
 
-**只读复用**
+**Schema 要点**
 
-- `src/linkloom/memory/redaction.py`
-- `src/linkloom/observability/redaction.py`
-
-**禁止写入**：`cli.py`、`mcp_server.py`、任何 `ui/`、L1/L0 模块。
+- L2 `l2_episodes`：append-only；`source` ∈ `claude_code` / `codex` / `grok_build` / `import` / `dropin` / `mcp`；`(source, session_id, content_hash)` 幂等。
+- L1 `l1_nodes` / `l1_edges` / `l1_provenance` / `l1_fts`：`valid_from` / `valid_to` = valid_time；`recorded_at` = recorded_time。
+- L0 `l0_hot_index`：`L0_TOKEN_BUDGET = 2000`。
+- `memory_snapshots`、`memory_changelog`、`dream_runs`：新状态 = 新 snapshot；回滚 = 切换 head 并追加 `ROLLBACK`，不删历史。
 
 **验收**
 
-- [ ] 同一 `episode_id` 二次写入失败；更新只能追加新 Episode。
-- [ ] `content_sha256` 对脱敏后正文计算；原文秘密不出现在 sqlite 与测试日志。
-- [ ] 覆盖 `sk-`、GitHub token、`AKIA`、PEM private key、Bearer。
-- [ ] 能按 `episode_id` 取回行号与 hash，供后续 blame。
-- [ ] 不引入向量依赖。
+- [ ] `legacy/` 含被归档代码，并有 `legacy/README.md`。
+- [ ] `indexing/` 与 `retrieval_v2/` 未被移动或修改。
+- [ ] `init_db` 幂等。
+- [ ] L2 UPDATE / DELETE 被拒绝；重复 episode 幂等。
+- [ ] `create_snapshot` 失败时整体回滚，head 不变。
+- [ ] FTS5 可对中英文关键词检索。
+- [ ] 可分别按 valid_time 与 recorded_time 过滤。
+- [ ] `pytest tests/v2/test_schema.py` 全绿；现有离线测试在归档后仍全绿，或仅归档对应旧测试并在 PR 说明。
 
 ---
 
-### `v2-02` L1 双时间线图 + SQLite FTS5
+## 5. Wave 1 · 四路并行
 
-**目标**：无向量的结构化记忆层，能按词项、实体、时间窗查询。
+四个 Issue 都以前置 `#153` 合并为开工条件，彼此不改对方目录。
 
-**独占写入**
+### `#154` `[v2-02]` 零 API Key 的本机 CLI 推理后端与 Secret 脱敏中间件
 
-- 新建 `src/linkloom/l1/`（`__init__.py`, `models.py`, `store.py`, `fts.py`, `query.py`）
-- 新建 `tests/unit/test_v2_l1_store.py`
-- 新建 `tests/unit/test_v2_l1_fts.py`
+**Issue**：https://github.com/yefuyou/linkloom/issues/154
 
-**只读复用（语义参考，不改这些文件）**
+**可以新建**
 
-- `src/linkloom/decision_memory/models.py`
-- `src/linkloom/temporal_graph/models.py`
+- `src/linkloom/v2/inference/__init__.py`
+- `src/linkloom/v2/inference/base.py`（`DreamRunner`）
+- `src/linkloom/v2/inference/cli_runner.py`
+- `src/linkloom/v2/inference/api_runner.py`（默认不启用）
+- `src/linkloom/v2/inference/fake_runner.py`
+- `src/linkloom/v2/security/__init__.py`、`src/linkloom/v2/security/redaction.py`
+- `tests/v2/test_cli_runner.py`、`tests/v2/test_redaction.py`、`tests/v2/fixtures/fake_cli/*`
 
-**禁止写入**：`decision_memory/`、`temporal_graph/`、`indexing/`、`episodes/`。
+**不要碰**：`schema.py`、`store.py`、`src/linkloom/v2/cli.py`；旧 `memory/redaction.py`、`observability/redaction.py` 只读复用规则，不修改。
 
-**验收**
+**接口**
 
-- [ ] `master` 目前没有 FTS5 用法；本任务新建 FTS5 虚拟表，测试证明查询走 FTS5 而不是全表扫描碰运气。
-- [ ] `valid_time_*` 与 `recorded_time` 分列；用导入时间填 `valid_time` 的测试必须失败。
-- [ ] `kind` 覆盖 `entity` / `relation` / `preference` / `code_decision`。
-- [ ] 查询结果带 `provenance`（`episode_id` + hash）；本任务可用固定假 Episode id，不依赖 `v2-01` 合并。
-- [ ] `AS_OF(t)` 不返回 `valid_time_start > t` 或已结束的记录。
-- [ ] 零 embedding / 零 rerank import。
+```python
+class DreamRunner(Protocol):
+    name: str
+    def available(self) -> bool: ...
+    def run(self, prompt: str, *, json_schema: dict | None = None, timeout_s: float = 300) -> RunResult: ...
+```
 
----
+- 默认探测本机 `claude` / `codex`，要求结构化 JSON。
+- CLI 失败不得静默退回 API。API 仅在显式配置（如 `LINKLOOM_V2_RUNNER=api`）时启用。
+- `redact_secrets(text) -> RedactionResult(text, findings)`：确定性、稳定占位符、含熵检测与反例。
 
-### `v2-03` L0 Hot Index 与 2000 token 预算
-
-**目标**：会话预加载的热索引，硬顶 2000 tokens。
-
-**独占写入**
-
-- 新建 `src/linkloom/l0/`（`__init__.py`, `models.py`, `budget.py`, `render.py`）
-- 新建 `tests/unit/test_v2_l0_budget.py`
-
-**禁止写入**：L1/L2 存储实现、CLI、UI。
-
-**验收**
-
-- [ ] 渲染结果含画像、活跃项目、L1 主题指针三类。
-- [ ] `token_count > 2000` 时 `commit` 失败，不截断后假装成功。
-- [ ] Pin 条目优先保留；Pin 本身导致超预算时失败，并给出超预算条目列表。
-- [ ] token 估计函数固定且单测锁定，避免各任务各算各的。
-- [ ] 输出是稳定 Markdown 或等价纯文本，可供 MCP 预加载。
+**验收**：fake CLI 覆盖成功 / 非法 JSON / 超时 / 非零退出 / 未登录；未显式配置时 CLI 失败不调用 API；`pytest tests/v2/test_cli_runner.py tests/v2/test_redaction.py` 全绿。
 
 ---
 
-### `v2-04` 采集适配器、Export Prompt、`import` 库
+### `#155` `[v2-03]` 60 秒冷启动：内置网页 Chat 记忆导出提示词与 `linkloom import`
 
-**目标**：把外部文本变成「待写入 L2 的已脱敏批次」。本任务不改 `cli.py`。
+**Issue**：https://github.com/yefuyou/linkloom/issues/155
 
-**独占写入**
+**可以新建**
 
-- 新建 `src/linkloom/ingest/`（`__init__.py`, `export_prompt.py`, `import_export.py`, `jsonl.py`, `dropin.py`, `schema.py`）
-- 新建 `src/linkloom/ingest/prompts/memory_export_v1.txt`（Spec §2.1 的 Prompt 正文）
-- 新建 `tests/unit/test_v2_ingest_import.py`
-- 新建 `tests/unit/test_v2_ingest_jsonl.py`
-- 新建 `tests/fixtures/v2_ingest/`（合成 JSONL 与导出 JSON，不含真实秘密）
+- `src/linkloom/v2/coldstart/__init__.py`
+- `src/linkloom/v2/coldstart/export_prompt.md`（或 `.txt`）
+- `src/linkloom/v2/coldstart/parser.py`
+- `src/linkloom/v2/coldstart/import_cmd.py`（注册 `linkloom prompt` 与 `linkloom import`）
+- `tests/v2/test_coldstart_import.py`、`tests/v2/fixtures/coldstart/*`
+- `docs/v2/coldstart.md`
 
-**只读复用**
+**不要碰**：`schema.py` / `store.py`（只调用）；`src/linkloom/v2/cli.py`（只注册）。
 
-- `v2-01` 的脱敏函数；合并前复制调用约定，合并后改为 import `linkloom.episodes.redact`
+**命令**
 
-**禁止写入**：`src/linkloom/cli.py`、`mcp_server.py`、真实用户主目录下的 CLI 日志。测试只用 fixture 路径。
+- `linkloom prompt [--lang zh|en]`
+- `linkloom import <file|-> [--source chatgpt|claude|other] [--dry-run]`
 
-**验收**
+导出提示词要求旧助手按 `## Profile` / `## Preferences` / `## Projects` / `## Decisions` / `## Timeline` 输出，中英文各一份。导入写入 L2（`source=import`），生成 `trigger=import` 的初始 Snapshot 与不超过 2000 tokens 的 L0。解析失败片段不得静默丢弃。同一文件重复导入幂等。脱敏优先调用 `#154` 的 `redact_secrets`。
 
-- [ ] Export Prompt 可原样复制；导入器只接受 `schema = linkloom.memory_export.v1`。
-- [ ] 缺字段、错误 schema、非 JSON 导出失败，不写 L2。
-- [ ] JSONL 增量：同一 cursor 重跑不产生重复 Episode 候选。
-- [ ] Drop-in 只处理约定后缀（`.json` / `.md` / `.txt`），忽略临时文件。
-- [ ] 适配器输出必须已经过脱敏；单测放入假 `sk-` 密钥，断言输出无原文。
+**验收**：`pytest tests/v2/test_coldstart_import.py` 全绿；`--dry-run` 不写库。
 
 ---
 
-## 5. Wave 2 任务详情
+### `#156` `[v2-04]` 本地 CLI 会话日志静默采集器
 
-### `v2-05` Auto-Dreaming 巩固引擎
+**Issue**：https://github.com/yefuyou/linkloom/issues/156
 
-**目标**：空闲时把新 Episode 巩固成 `DreamProposal`。默认后端是本机 CLI；单测用 Fake。
+**可以新建**
 
-**独占写入**
+- `src/linkloom/v2/collect/__init__.py`
+- `src/linkloom/v2/collect/offsets.py`
+- `src/linkloom/v2/collect/claude_code.py`
+- `src/linkloom/v2/collect/codex.py`
+- `src/linkloom/v2/collect/dropin.py`
+- `src/linkloom/v2/collect/collector.py`（`collect_once()`）
+- `src/linkloom/v2/collect/command.py`（注册 `linkloom collect`）
+- `tests/v2/test_collect.py`、`tests/v2/fixtures/collect/**`
+- `docs/v2/collect.md`
 
-- 新建 `src/linkloom/dreaming/`（`__init__.py`, `engine.py`, `classify.py`, `temporal.py`, `decay.py`, `cli_runner.py`, `schema.py`）
-- 新建 `tests/unit/test_v2_dreaming_classify.py`
-- 新建 `tests/unit/test_v2_dreaming_temporal.py`
-- 新建 `tests/unit/test_v2_dreaming_decay.py`
-- 新建 `tests/fixtures/v2_dreaming/`
+**不要碰**：`schema.py` / `store.py`、`src/linkloom/v2/cli.py`；本机 CLI 日志原文件只读。Hook / 插件模板属于 `#159`。
 
-**只读复用**
+**默认扫描位置（可配置，测试只用 fixture）**
 
-- `src/linkloom/agents/model_adapter.py`、`src/linkloom/agents/providers/`（仅可选 API 后端）
-- Wave 1 的 L0/L1/L2 读取接口
+- Claude Code：`~/.claude/projects/**/*.jsonl`
+- Codex：`~/.codex/sessions/**/*.jsonl`
+- drop-in：`~/.linkloom/v2/inbox/`，处理后移到 `inbox/processed/`
 
-**禁止写入**：`v2-06` 的 Snapshot 存储实现、`cli.py`、`mcp_server.py`、Dashboard。
+增量 offset、半行保留、截断后靠内容哈希去重。写入 L2 前必须 `redact_secrets`。
 
-**验收**
-
-- [ ] 输入 Snapshot 只读；引擎不得 `UPDATE` 旧 Snapshot 行。
-- [ ] 每条候选只能是 `SUPERSEDE` / `COEXIST` / `DISCARD` 之一；非法标签使整次 Dream 失败。
-- [ ] 「上周」「明天」等相对时间结合 Episode `captured_at` 归一；缺时间戳则保持未知。
-- [ ] 热度衰减能提出 `PROMOTE` / `DEMOTE`，且提出后的 L0 仍须 ≤ 2000 tokens，否则失败。
-- [ ] CLI runner 要求 structured JSON；校验失败不产出可提交 Proposal。
-- [ ] 默认路径不读取 `GEMINI_API_KEY` / `DEEPSEEK_API_KEY`。
-- [ ] Fake runner 覆盖：改口 SUPERSEDE、并存偏好 COEXIST、临时文件 DISCARD。
+**验收**：`pytest tests/v2/test_collect.py` 全绿；源日志内容与 mtime 不变。
 
 ---
 
-### `v2-06` MemorySnapshot / Changelog / Pin / Rollback
+### `#157` `[v2-05]` 无向量 L0/L1/L2 渐进披露检索引擎与 Provenance Blame
 
-**目标**：Git 式版本治理。这是取代逐条审批的存储事务。
+**Issue**：https://github.com/yefuyou/linkloom/issues/157
 
-**独占写入**
+**可以新建**
 
-- 新建 `src/linkloom/snapshot/`（`__init__.py`, `models.py`, `store.py`, `changelog.py`, `pin.py`, `rollback.py`）
-- 新建 `tests/unit/test_v2_snapshot_store.py`
-- 新建 `tests/unit/test_v2_snapshot_rollback.py`
-- 新建 `tests/unit/test_v2_snapshot_pin.py`
+- `src/linkloom/v2/retrieval/__init__.py`
+- `src/linkloom/v2/retrieval/l0.py`
+- `src/linkloom/v2/retrieval/l1_query.py`
+- `src/linkloom/v2/retrieval/temporal.py`
+- `src/linkloom/v2/retrieval/blame.py`
+- `src/linkloom/v2/retrieval/command.py`（注册 `linkloom recall` / `linkloom blame` / `linkloom index`）
+- `tests/v2/test_retrieval.py`、`tests/v2/test_blame.py`、`tests/v2/fixtures/retrieval_seed.py`
 
-**禁止写入**：`dreaming/`、`cli.py`、Dashboard、会议库 schema。
+**不要碰**：`schema.py` / `store.py`；`src/linkloom/indexing/`、`src/linkloom/retrieval_v2/`；Dreaming 写入（`#158`）。
 
-**验收**
+**接口**
 
-- [ ] 每次成功提交产生新 `snapshot_id`，`parent_id` 指向旧 HEAD；旧 Snapshot 字节级不变。
-- [ ] Changelog 能还原 Dashboard Diff 所需的前值/后值/action/`episode_id`。
-- [ ] `rollback(snapshot_id)` 在一个事务里切换 HEAD、L0 投影与 Pin 视图；失败则全部保持原 HEAD。
-- [ ] Pin 住的 `record_id` 在后续提交中不能被 SUPERSEDE / DISCARD。
-- [ ] 对不存在的 Snapshot rollback 失败，HEAD 不变。
-- [ ] L2 Episode 在 rollback 后仍在。
+```python
+def load_l0(conn, snapshot_id=None, token_budget=2000) -> L0Index: ...
+def search_l1(conn, query: str, *, as_of_valid: str | None = None,
+              as_of_recorded: str | None = None, entity: str | None = None,
+              include_superseded: bool = False, limit: int = 10,
+              snapshot_id=None) -> list[SearchHit]: ...
+def neighbors(conn, node_id: str, relation: str | None = None) -> list[Edge]: ...
+def blame(conn, node_id: str) -> BlameReport: ...
+```
 
----
+零 embedding。默认不返回已被取代的旧记忆。`blame` 返回演变链与 L2 原文行号。
 
-### `v2-07` MCP 记忆工具、CLI 接线、本地 Daemon
-
-**目标**：把 Wave 1 能力接到进程入口。这是唯一允许改 `cli.py` 与 `mcp_server.py` 的任务。
-
-**独占写入**
-
-- `src/linkloom/cli.py`（只追加 v2 子命令，不改旧命令语义）
-- `src/linkloom/mcp_server.py`（保留现有四只读工具，新增记忆工具）
-- 新建 `src/linkloom/daemon/`（`__init__.py`, `loop.py`, `config.py`）
-- 新建 `tests/unit/test_v2_cli_memory.py`
-- 新建 `tests/unit/test_v2_mcp_memory_tools.py`
-- 新建 `tests/unit/test_v2_daemon_ingest.py`
-
-**目标 CLI（名称以实现为准，语义必须有）**
-
-- `linkloom import`
-- `linkloom memory-v2 status|search|pin|rollback|dream`
-- `linkloom daemon`
-
-旧命令 `scan` / `ask` / `connect` / `run` / `trace` / `agent` / `memory` / `eval` 保持可运行。
-
-**目标 MCP 工具（渐进披露）**
-
-- `memory_l0`：返回当前 L0
-- `memory_search`：L1 FTS5 / 实体 / 时间窗
-- `memory_episode`：按 provenance 下钻 L2
-- `memory_pin` / `memory_rollback`：写操作，需明确参数
-
-现有 `ask` / `list_decisions` / `get_decision_history` / `list_tasks` 暂留，避免无迁移说明地拆掉 `master` 的 Claude 接入。
-
-**禁止写入**：`dreaming/` 算法、`snapshot/` 存储、Dashboard 静态页、`indexing/`。
-
-**验收**
-
-- [ ] `python -m linkloom --help` 能看到新子命令；旧子命令 help 仍在。
-- [ ] MCP 新工具默认不把 L2 全文塞进 L0 预加载。
-- [ ] Daemon 一轮：扫 JSONL → 脱敏 → L2 →（可配置）触发 Dream 接口。
-- [ ] Dream 接口在 `v2-05`/`v2-06` 未合并时允许 Fake；合并后接到真实现，本任务不复制分类逻辑。
-- [ ] 无 API Key 时可完成 import + L2 写入 + L0 读取。
-- [ ] 单测不访问真实 `~/.claude` 或 `~/.codex`。
+**验收**：`pytest tests/v2/test_retrieval.py tests/v2/test_blame.py` 全绿。
 
 ---
 
-## 6. Wave 3 任务详情
+## 6. Wave 2 · 引擎与消费端
 
-### `v2-08` Memory Evolution Dashboard
+### `#158` `[v2-06]` Git 式离线自动 Dreaming 巩固引擎
 
-**目标**：本地 Web UI，给人看想法与决策如何演变。
+**Issue**：https://github.com/yefuyou/linkloom/issues/158  
+**前置**：`#153`、`#154`
 
-**独占写入**
+**可以新建**
 
-- 新建 `src/linkloom/dashboard/`（`__init__.py`, `__main__.py`, `server.py`, `api.py`）
-- 新建 `src/linkloom/dashboard/static/`（`index.html`, `app.js`, `app.css`）
-- 新建 `tests/unit/test_v2_dashboard_api.py`
-- 新建 `tests/ui/test_v2_dashboard_smoke.py`（或等价的静态/API 冒烟）
+- `src/linkloom/v2/dreaming/__init__.py`
+- `src/linkloom/v2/dreaming/pipeline.py`
+- `src/linkloom/v2/dreaming/extract.py`
+- `src/linkloom/v2/dreaming/conflict.py`
+- `src/linkloom/v2/dreaming/temporal_normalize.py`
+- `src/linkloom/v2/dreaming/decay.py`
+- `src/linkloom/v2/dreaming/versions.py`
+- `src/linkloom/v2/dreaming/prompts/`
+- `src/linkloom/v2/dreaming/command.py`（注册 `dream` / `rollback` / `pin` / `log` / `diff`）
+- `tests/v2/test_dreaming.py`、`tests/v2/test_versions.py`、`tests/v2/fixtures/dreaming/**`
 
-**禁止写入**
+**不要碰**：`schema.py` / `store.py`、`inference/`、`security/`、`retrieval/`、`mcp_server.py`、看板、`src/linkloom/v2/cli.py`。
 
-- `src/linkloom/ui/static/product.html`、`product.js`、`tasks.html`、`product-task-review.js`
-- `src/linkloom/ui/server.py`（会议产品服务器保持原样）
+**接口**
 
-启动方式：`python -m linkloom.dashboard`，与 `python -m linkloom.ui` 分开。
+```python
+def run_dream(conn, runner: DreamRunner, *, now: datetime | None = None) -> DreamReport: ...
+def rollback(conn, target_snapshot_id: str) -> str: ...
+def pin(conn, node_id: str) -> None: ...
+def unpin(conn, node_id: str) -> None: ...
+```
 
-**验收**
+流水线：选输入 → 抽取候选 → 相对时间归一化 → `SUPERSEDE` / `COEXIST` / `DISCARD` → 热度衰减与 L0 升降级 → 单事务提交新 Snapshot。输入不可变。pinned 节点不可被自动 SUPERSEDE 或 DEMOTE。无新输入时 no-op。失败时 head 不变。
 
-- [ ] 时间线能展示 SUPERSEDE 链，并打开对应 L2 片段。
-- [ ] Snapshot Diff 只渲染 Changelog，不现场重算 Dream。
-- [ ] L0 meter 显示 `token_count / 2000`。
-- [ ] Pin / Rollback 走与 CLI 相同的 snapshot API。
-- [ ] 页面文案表明这是记忆演变看板，不是 Trace 浏览器。
-- [ ] 不把会议审核队列搬过来。
-
----
-
-### `v2-09` 三路消融评测脚手架
-
-**目标**：让 Baseline A / Baseline B / LinkLoom v2 能在同一套题上出分表。本任务写脚手架与合成回归，不宣称真实模型成绩。
-
-**独占写入**
-
-- 新建 `benchmarks/v2_ablation/`（`README.md`, `cases_synthetic.jsonl`, `run_ablation.py`, `report_schema.json`）
-- 新建 `tests/unit/test_v2_ablation_scaffold.py`
-- 新建 `docs/evaluation/v2_ablation_protocol.md`
-
-**只读复用**
-
-- Baseline A：`src/linkloom/indexing/`、`src/linkloom/retrieval_v2/`
-- LongMemEval 既有记录：`benchmarks/memoryagentbench/longmemeval-oracle.md`、`benchmarks/memoryagentbench/adapter.py`
-- `src/linkloom/evaluation/result_adapter.py`
-
-**禁止写入**：冻结 Gold、`docs/evaluation/public_memory_benchmark_clean/` 旧账本、Baseline A 实现文件。
-
-**验收**
-
-- [ ] 三组配置在协议里写死，报告字段含 `system_id` ∈ {`baseline_a_hybrid_rag`, `baseline_b_raw`, `linkloom_v2`}。
-- [ ] 合成跑与真实模型跑分文件；缺真实跑时该表为 `NOT_EVALUATED`。
-- [ ] 指标至少包括准确率、过时记忆误用率、压缩比、注入 token、p50/p95。
-- [ ] 明确标注 `longmemeval-oracle.md` 的 50 题已使用，只能诊断。
-- [ ] 合成 Coding Agent 多会话包含：架构改口、命名规范变更、临时调试噪音。
-- [ ] 脚手架默认不调用付费 API；真实跑需显式 flag。
-- [ ] 负面或持平结果按原样写入 schema，不允许只保留最好的一组。
+**验收**：`pytest tests/v2/test_dreaming.py tests/v2/test_versions.py` 全绿；全部使用 `fake_runner`。
 
 ---
 
-## 7. 合并顺序与冲突规则
+### `#159` `[v2-07]` 可读写 MCP Server 与本地 CLI 插件/Hook 打包
 
-1. Wave 1 四个 PR 可同时开、同时合。它们不共享新目录。
-2. Wave 2 在 Wave 1 合并后 rebase。`v2-07` 若与尚未合并的 `v2-05`/`v2-06` 对接，只依赖第 3 节契约。
-3. `v2-08` 等 `v2-06`、`v2-07` 的 API 稳定后再合。
-4. `v2-09` 可与 `v2-08` 并行，但真实对照要等 v2 读写路径能跑。
-5. 若两个 bot 都需要改同一文件：停下来改 Roadmap 所有权，禁止「先改了再解释」。
-6. 会议模块删除、README 产品转向、`SPEC.md` 使命改写，全部放在 9 个任务完成之后的单独清理 PR。
+**Issue**：https://github.com/yefuyou/linkloom/issues/159  
+**前置**：`#156`、`#157`、`#158`
+
+**可以新建 / 修改**
+
+- `src/linkloom/v2/mcp/__init__.py`、`server.py`、`tools.py`
+- `src/linkloom/mcp_server.py`：仅最小改动，挂载 v2 工具或转发到 `v2/mcp/server.py`；不得破坏现有只读工具
+- `plugins/claude-code/`、`plugins/codex/`、`plugins/grok-build/`
+- `src/linkloom/v2/plugins/command.py`（注册 `linkloom plugin print <target>`，只打印模板）
+- `tests/v2/test_mcp_v2.py`、`tests/v2/test_plugin_templates.py`
+- `docs/v2/mcp-and-plugins.md`
+
+**不要碰**：采集 / 检索 / Dreaming 内部实现；看板；评测；`src/linkloom/v2/cli.py`。
+
+**MCP 工具**：`memory_index`、`memory_search`、`memory_blame`、`memory_record_episode`、`memory_collect`、`memory_dream`、`memory_log`、`memory_diff`、`memory_pin`、`memory_rollback`。
+
+现有只读工具 `ask`、`list_decisions`、`get_decision_history`、`list_tasks` 必须继续可用。模板不自动写入用户全局配置。
+
+**验收**：`pytest tests/v2/test_mcp_v2.py tests/v2/test_plugin_templates.py` 全绿；现有 MCP 只读工具测试仍全绿。
 
 ---
 
-## 8. Issue 标题建议
+### `#160` `[v2-08]` 记忆演变看板
 
-开 Issue 时直接用这些标题，便于并行认领：
+**Issue**：https://github.com/yefuyou/linkloom/issues/160  
+**前置**：`#157`、`#158`
 
-1. `v2-01 L2 Episode Store and deterministic secret redaction`
-2. `v2-02 L1 bi-temporal graph and SQLite FTS5`
-3. `v2-03 L0 hot index with 2000-token budget`
-4. `v2-04 Ingest adapters, memory export prompt, and import library`
-5. `v2-05 Auto-Dreaming consolidation engine`
-6. `v2-06 MemorySnapshot changelog, pin, and rollback`
-7. `v2-07 MCP memory tools, CLI wiring, and local daemon`
-8. `v2-08 Memory Evolution Dashboard`
-9. `v2-09 Three-way ablation evaluation scaffold`
+**可以新建**
 
-每个 Issue 正文应粘贴本文件对应小节的独占路径与验收清单，并链回 Spec。
+- `src/linkloom/v2/dashboard/__init__.py`
+- `src/linkloom/v2/dashboard/server.py`（只绑定 `127.0.0.1`）
+- `src/linkloom/v2/dashboard/api.py`
+- `src/linkloom/v2/dashboard/static/`
+- `src/linkloom/v2/dashboard/command.py`（注册 `linkloom dashboard`）
+- `tests/v2/test_dashboard_api.py`
+- `docs/v2/dashboard.md`
+
+**不要碰**：旧 `src/linkloom/ui/`；检索与 Dreaming 内部实现；`src/linkloom/v2/cli.py`。
+
+三个视图：想法与代码时间线、Dream 快照 Diff、L0 顶层预算。操作：Pin / Unpin、Rollback（二次确认，回滚生成新快照）。这是面向人的演变史，不是 Trace 面板。写请求校验来源；页面转义 HTML。
+
+**验收**：`pytest tests/v2/test_dashboard_api.py` 全绿；PR 附三个视图截图。
+
+---
+
+## 7. Wave 3 · `#161` `[v2-09]`
+
+**Issue**：https://github.com/yefuyou/linkloom/issues/161  
+**前置**：`#157`、`#158`
+
+**可以新建**
+
+- `benchmarks/v2_dreaming_ablation/`
+- `src/linkloom/v2/eval/__init__.py`、`adapters.py`、`metrics.py`、`report.py`
+- `tests/v2/test_eval_harness.py`
+- `docs/evaluation/v2-dreaming-ablation.md`
+
+**不要碰**：v2 引擎实现；旧版检索代码；已有 benchmark 历史结果。
+
+三组：Baseline A（`indexing/` + `retrieval_v2/`）、Baseline B（无 Dreaming 直存）、LinkLoom v2。数据集：LongMemEval Knowledge Update 与 Temporal Reasoning，以及 Coding Agent 多会话 fixtures。`benchmarks/memoryagentbench/longmemeval-oracle.md` 的 50 题已使用，只可用于诊断。
+
+纪律：Gold 隔离；`synthetic` 与 `real-model` 分开；infra failure 不算回答错误；禁止挑最好一次；保留负面结果。
+
+**验收**：一条命令可离线跑完 synthetic 三组对照；`pytest tests/v2/test_eval_harness.py` 全绿；未跑真实模型时明确写「尚未进行真实模型评测」。
+
+---
+
+## 8. 合并顺序与冲突规则
+
+1. 先合并 `#153`。Wave 1 的 `#154` `#155` `#156` `#157` 在此之后同时开工。
+2. `#158` 等 `#153`、`#154`。
+3. `#159` 等 `#156`、`#157`、`#158`；可先按 `#158` 接口并行，合并后接线。
+4. `#160` 等 `#157`、`#158`。
+5. `#161` 等 `#157`、`#158`。
+6. 两个 bot 若都需要改同一文件：停下来，以对应 Issue 的改动边界为准。
+7. 共享入口被非 `#153` 修改，视为越界。
 
 ---
 
@@ -386,7 +425,7 @@ Wave 2 的并行前提：`v2-05` 只通过 `v2-06` 将在 Wave 1 之后提供的
 
 Roadmap 完成，当且仅当：
 
-- `v2-01` … `v2-09` 均已合并；
-- 无 API Key 能走通：import → L2 → Dream（Fake 或本机 CLI）→ L0 → MCP 渐进披露 → Dashboard Pin/Rollback；
+- `#153` … `#161` 均已合并，并关闭对应 Issue；
+- 无 API Key 能走通：`linkloom import` → L2 → `linkloom dream`（fake 或本机 CLI）→ L0 → MCP 渐进披露 → `linkloom dashboard` 的 Pin/Rollback；
 - Baseline A 旧检索测试仍绿；
-- `v2-09` 合成三路报告可复现；真实模型表要么有数，要么明确 `NOT_EVALUATED`。
+- `#161` 合成三路报告可复现；真实模型表要么有数，要么明确尚未评测。
