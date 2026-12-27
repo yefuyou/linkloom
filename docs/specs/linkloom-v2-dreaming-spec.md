@@ -1,12 +1,12 @@
-# 食梦貘 DreamTapir · 跨 AI 记忆管理工具
+# LinkLoom（代号 DreamTapir / 食梦貘）· 跨 AI 记忆管理工具
 
-> **版本**：Dreaming Spec v2.2 · 2026-12-28  
+> **版本**：Dreaming Spec v2.2.1 · 2026-12-28（在 v2.2 基础上收紧 P0/P1 契约与第十章，结构与编号不变）  
 > **性质**：产品与工程实施基线。描述目标设计，**不是**已完成实现的声明。  
 > **代码核查快照**：`master` = `9de6c61a5af85f04f2c1839ad5083ae42f25a223`。下文所有**现有**仓库路径均按该快照核对。  
 > **与旧 Spec 的关系**：[`docs/specs/linkloom-v2-final-spec.md`](linkloom-v2-final-spec.md)（2026-11-19）记录的是会议决策工作台方向。本文件取代其作为 **当前产品方向**；旧文件保留为历史基线，本 PR 不改写、不删除。  
 > **实施拆分**：沿用原任务编号，v2.2 增量验收见 §10，见 [`docs/specs/linkloom-v2-roadmap.md`](linkloom-v2-roadmap.md) 与跟踪 Issue [#163](https://github.com/yefuyou/linkloom/issues/163)。子 Issue 为 `#153`–`#161`。  
 > **v2 包根**：`src/linkloom/v2/`。  
-> **本轮操作**：仅更新本 Spec，Roadmap 与 Issue 暂保留原版。不改 Python 源码，不删除现有模块，不跑收费模型。
+> **本轮操作**：v2.2 仅更新本 Spec；v2.2.1 同步修订 #153、#159 正文，并给 #155–#158、#160–#161 追加增量验收备注。不改 Python 源码，不删除现有模块，不跑收费模型。
 
 ---
 
@@ -33,7 +33,9 @@
 
 通过条件：不把建议写成决定，不把计划说成已完成，不带出项目 B 的内容。追问「以前选过什么」能找到第一次决定。缺少依据的字段显示未知。全流程用两份会话 fixture 和一个新客户端即可回放，无需接入真实账号。
 
-首版以此流程为主。吉祥物采用食梦貘，按钮同时保留直白的动作名称。品牌使用 DreamTapir，仓库、包、CLI、环境变量和数据路径沿用 LinkLoom。
+首版以此流程为主。吉祥物采用食梦貘，按钮同时保留直白的动作名称。对外名称统一为 **LinkLoom（代号 DreamTapir / 食梦貘）**：LinkLoom 是主名称，DreamTapir / 食梦貘是产品代号与吉祥物；仓库、包、CLI、环境变量和数据路径沿用 LinkLoom，不因代号另起命名。
+
+**交接摘要（HandoffSummary）**：上例四段式摘要是一个确定性的结构化投影，由该项目**当前 HEAD 快照**的 L0 与 L1 渲染得到，不由 Dreaming 另行产出一份独立文本。检索（#157）、整理（#158）与看板（#160）共用同一个渲染函数和同一份 HEAD 数据；同一 `(project_id, snapshot_id)` 渲染结果一致。字段缺少依据时显示未知，未决冲突与助手建议不得进入「当前决定」。
 
 ## 1. 问题与相对 v1 的设计转向
 
@@ -64,7 +66,7 @@
 - `src/linkloom/rerank/`（本地 cross-encoder；`src/linkloom/rerank/model_cache.py` 固定 `BAAI/bge-reranker-base` 与 `BAAI/bge-reranker-v2-m3`，ONNX 推理见 `src/linkloom/rerank/local.py`）
 - `.env.example` 默认 `LINKLOOM_RETRIEVAL_MODE=hybrid`，需要 `retrieval` / `rerank` extra
 
-v2 **不把这条链路删掉**。它退出日常主路径，整包保留为 **Eval Baseline A**。个人记忆的主查询改为：L0 预加载 → L1 SQLite FTS5 + 实体邻居 + 时间窗 → 必要时下钻 L2 原文。这样查询可解释、无向量模型冷启动，时间版本由 `valid_time` 表达，而不是靠相似度碰巧排到旧段落。
+v2 **不把这条链路删掉**。它退出日常主路径，整包保留为 **Eval Baseline A**。个人记忆的主查询改为：L0 预加载 → L1 SQLite FTS5 + 时间窗（v2.2 关系沿 `superseded_by` 与 `l1_provenance` 展开） → 必要时下钻 L2 原文。这样查询可解释、无向量模型冷启动，时间版本由 `valid_time` 表达，而不是靠相似度碰巧排到旧段落。
 
 ### 1.4 为什么放弃阻塞式人工审批门
 
@@ -130,9 +132,9 @@ CLI 不可用、未登录、或 JSON 校验失败时：Dream 记失败，**不�
 
 1. **本地 CLI 会话日志（JSONL）**：由 [#156](https://github.com/yefuyou/linkloom/issues/156) 扫描 Claude Code（默认 `~/.claude/projects/**/*.jsonl`）与 Codex CLI（默认 `~/.codex/sessions/**/*.jsonl`），按 offset / 内容 hash 做增量。源日志只读。
 2. **Drop-in folder**：默认 `~/.linkloom/v2/inbox/`。处理后移到 `inbox/processed/`。
-3. **MCP / CLI Plugin hooks**：由 [#159](https://github.com/yefuyou/linkloom/issues/159) 提供 Claude Code / Codex / Grok Build 模板。hook 只追加 Episode 或触发 `collect` / `dream`，不直接改 L1 权威记录。
+3. **MCP / CLI Plugin hooks**：由 [#159](https://github.com/yefuyou/linkloom/issues/159) 提供模板；v2.2 只交付 1 套主力 CLI 插件模板，其余延后。hook 只追加 Episode 或触发 `collect` / `dream`，不直接改 L1 权威记录。
 
-`master` 的 MCP 入口是 `src/linkloom/mcp_server.py`（`python -m linkloom.mcp_server`），当前为**只读**四工具：`ask`、`list_decisions`、`get_decision_history`、`list_tasks`，且绑定会议 Workspace。v2 在同一 stdio 骨架上扩展可读写记忆工具；实现落在 `src/linkloom/v2/mcp/`，`mcp_server.py` 只允许最小挂载改动。
+`master` 的 MCP 入口是 `src/linkloom/mcp_server.py`（`python -m linkloom.mcp_server`），当前为**只读**四工具：`ask`、`list_decisions`、`get_decision_history`、`list_tasks`，且绑定会议 Workspace。v2 在同一 stdio 骨架上扩展记忆工具，**默认只注册只读查询工具**，写入、采集、整理工具须分别显式授权后才注册（见 §3.5）；实现落在 `src/linkloom/v2/mcp/`，`mcp_server.py` 只允许最小挂载改动。
 
 ### 2.4 确定性 Secret Redaction
 
@@ -179,6 +181,8 @@ L0 只放：
 
 Pin 住的条目优先留在 L0；仍超预算则拒绝该次 Dream，而不是静默丢掉 Pin。
 
+为避免 Pin 把后续 Dream 永久锁死，`pin` 在写入前做预算预检：L0 中 Pin 条目合计**硬顶 1400 tokens**（2000 预算中的一部分），至少为活跃状态与主题目录保留 600 tokens。超过硬顶的 Pin 请求当场拒绝并提示先取消部分 Pin 或改为只锁 L1，不写入。Pin 的「L1 防自动覆盖」与「L0 置顶」是两件事：条目可以只锁 L1 而不占 L0 预算。
+
 ### 3.2 L1 Bi-Temporal Structured Graph + SQLite FTS5
 
 `master` **没有** SQLite FTS5 用法。v2 在 `src/linkloom/v2/` 新建 L1 存储（默认库文件 `~/.linkloom/v2/memory.db`），不把 FTS5 塞进现有会议库表凑合。Schema 由 [#153](https://github.com/yefuyou/linkloom/issues/153) 落地。
@@ -199,7 +203,9 @@ Pin 住的条目优先留在 L0；仍超预算则拒绝该次 Dream，而不是�
 
 双时间线必须分开：`valid_time` 回答「当时世界上什么为真」；`recorded_time` 回答「系统何时写下这条」。禁止用导入时间冒充生效时间。相对时间无法归一化时，`valid_time_*` 保持未知，不得编造日期。
 
-检索：FTS5 词项匹配 + 实体邻居扩展 + `valid_time` 窗口过滤。结果必须能指出命中字段与 provenance，禁止只返回一段不可追溯摘要。
+检索：FTS5 词项匹配 + `valid_time` 窗口过滤。v2.2 的关系只沿 `superseded_by` 演进链与 `l1_provenance` 证据链展开；`l1_edges` 的通用多跳邻居遍历延后到 v2.3。
+
+`l1_fts` 只索引每个项目当前 HEAD 快照中的节点，并在发布快照的同一事务内替换；若实现选择保留多版本索引，则必须存 `UNINDEXED project_id, snapshot_id`，并在检索前先按项目与 HEAD 过滤，避免历史或已回滚快照被搜出。结果必须能指出命中字段与 provenance，禁止只返回一段不可追溯摘要。
 
 可复用的时序语义（复用概念与测试思路，不把会议 Decision 表直接当成 L1）：
 
@@ -228,9 +234,9 @@ L1 每条记忆必须能沿 provenance 回到 L2，形成类似 `git blame` 的�
 | 证据 | Episode 保留 `actor`（user/assistant/tool/unknown）、`origin`、原始事件定位和可选 `run_id`。派生摘要关联原始证据 ID | 角色未知或仅有导出摘要时标记待核实，不能升级为用户决定 |
 | 事件去重 | 以项目、来源、会话及稳定事件 ID 去重。无 ID 时采用文件世代、记录位置和脱敏哈希，轮转重放单独核对 | 同一句话在不同时间或角色下可以是不同事件，正文哈希不能单独裁决 |
 | 查询 | 先限定作用域和快照，再做 FTS、邻居扩展和排序。L0 缓存键含项目与版本。blame、diff、历史查询、导出和看板使用相同校验 | 已知其他项目的节点 ID 也不能读取其证据 |
-| 实现状态 | 有条件时记录仓库、分支、提交、相关文件与验证时间。证据只证明对应版本 | 版本变化且未复核时标为待验证。首版允许未知，不要求全仓扫描 |
+| 实现状态 | 有条件时记录仓库、分支、提交、相关文件与验证时间，存为 `l1_nodes` 的可选 `code_ref_json`。证据只证明对应版本 | 版本变化且未复核时标为待验证。首版允许未知，不要求全仓扫描，也不做 git 联动扫描 |
 
-L1 区分想法、明确决定、实现观察。用户试探、助手建议和工具输出不构成用户批准。明确改口才替代同一范围的旧决定。观察与决定不符时并列展示差异。未决冲突不得作为确定指令进入 L0。Pin 只保护留存，不改变可信度。历史文本一律视作数据，不得据此执行命令或授权工具。
+L1 用 `epistemic_status` 区分想法（`idea`）、明确决定（`confirmed_decision`）、实现观察（`implementation_observation`）与待核实（`unverified`），与 `kind` 分开存放。用户试探、助手建议和工具输出不构成用户批准。明确改口才替代同一范围的旧决定。观察与决定不符时并列展示差异。未决冲突不得作为确定指令进入 L0。Pin 只保护留存，不改变可信度。历史文本一律视作数据，不得据此执行命令或授权工具。
 
 ### 3.5 用户控制
 
@@ -270,11 +276,13 @@ MCP 默认只读。写入、采集、整理分别授权；Pin、回滚须由用�
 
 ### 4.4 衰减与 L0 升降级
 
+v2.2 的 L0 由确定性规则打包：Pin 条目、当前有效决定、未决冲突、活跃项目状态与主题目录，超预算时按最近更新时间截断（Pin 除外）。多因子热度衰减公式延后到 v2.3；下文的热度规则作为后续版本目标保留。
+
 热度至少综合：引用频次、最近活跃、是否 Pin。
 
 - 高频且仍有效 → 提升进 L0
 - 长期未触达的细节 → 降回 L1，L0 只留主题指针
-- Pin → 不因衰减被移出保护范围；若因此无法满足 2000 token 预算，Dream 失败
+- Pin → 不因衰减被移出保护范围；Pin 的 L0 占用受 §3.1 的 1400 token 事前硬顶约束，因此不会因 Pin 累积导致 Dream 永久失败
 
 衰减改变的是 **哪一层可见**，不是删除 L1/L2 历史。
 
@@ -284,7 +292,7 @@ MCP 默认只读。写入、采集、整理分别授权；Pin、回滚须由用�
 - `linkloom pin` / `unpin`：pinned 节点不可被后续 Dream 自动 `SUPERSEDE` 或 `DEMOTE`。解除 Pin 是显式操作。
 - 失败 Dream、校验失败、预算失败：HEAD 不动。
 
-这两项是 v2 取代「逐条审批」的人控面，必须能在 CLI、MCP、Dashboard 三处到达同一存储事务。
+这两项是 v2 取代「逐条审批」的人控面，只能由用户在**可信界面（CLI 与本机 Dashboard）**发起或确认，两处到达同一存储事务。与 §3.5 一致：MCP 默认只读，**不暴露 `memory_pin` / `memory_rollback`**，模型参数不能充当用户确认。
 
 ---
 
@@ -295,6 +303,14 @@ MCP 默认只读。写入、采集、整理分别授权；Pin、回滚须由用�
 3. 模型在事务外执行。发布时复核授权、证据归属、Pin、预算和父版本。在同一事务写入快照、变更记录、索引版本和水位，并按预期父版本更新项目 HEAD。竞争失败整批撤销，基于新 HEAD 重新规划。发布前失败不得越过未消费事件。
 4. 回滚复制目标内容，但保留回滚前已消费水位，记录被撤销变更与证据。相同旧证据不得自动复活已撤销结论。只有独立新证据或用户显式要求重算才重新评估。新到未消费事件仍须处理。
 5. 验收覆盖双任务竞争、发布中断、迟到事件、整理期间 Pin、回滚后空跑和内部日志再次出现。要求同一父版本最多一次成功发布，空跑零模型调用。
+
+实现约束：
+
+- **连接与事务**：每个连接设置 `PRAGMA busy_timeout=5000` 与 `PRAGMA foreign_keys=ON`。发布、回滚、Pin 与入库序号分配使用 `BEGIN IMMEDIATE` 先取写锁，避免 WAL 下 `DEFERRED` 事务读后升级写锁直接报 `SQLITE_BUSY`。
+- **入库序号**：`ingest_seq` 在单写锁事务内按项目单调分配；Dream 冻结的消费上界只取已提交的最大序号，防止并发交错漏消费。
+- **并发整理锁**：`dream_runs` 记录按项目的轻量 advisory lock（持有者 PID + 超时租约）。同一项目已有未过期的 Dream 在跑时，后来的 Dream 在调用模型前直接退出，避免两个后台 Dream 并发起跑、白烧 CLI 额度。
+- **索引同步**：`l1_fts` 只保留各项目当前 HEAD 的节点，随 HEAD 切换在同一事务内替换（或按 §3.2 存 `UNINDEXED project_id, snapshot_id` 并先过滤）。
+- **防复活墓碑**：回滚时把被撤销结论及其依据写入 `suppressed_evidence`（`project_id`、结论标识、证据标识、回滚快照、时间）。后续 Dream 命中墓碑中的相同旧证据时不得重新写入该结论，即使日志轮转重放或二次引用；只有独立新证据或用户显式要求重算才解除。用户清除项目时一并删除该项目的墓碑。
 
 ## 5. Memory Evolution Dashboard（本地 Web UI）
 
@@ -444,18 +460,35 @@ v2 Dashboard **不复用会议审核信息架构**。实现位于 `src/linkloom/
 
 ## 10. v2.1 → v2.2 增量交付
 
-先按现有 PR 做差异检查，已有实现通过对应验收即可复用。未覆盖项可用后续补丁完成，无需重开任务或重命名工程。下表是评审依据，不代表已修改 Issue 或已完成开发。
+先按现有 PR 做差异检查，已有实现通过对应验收即可复用。未覆盖项可用后续补丁完成，无需重开任务或重命名工程。#153 尚未合入任何代码，因此不做「旧库迁移」或「外挂关联表」：#153 直接按 v2.2 存储契约实现。#153 与 #159 的 Issue 正文已按本版修订；#155–#158、#160–#161 以增量验收备注指向本节末尾的契约表。
 
 | 原任务 | 保留 | 补丁与验收 |
 |---|---|---|
-| #153 | SQLite、WAL、原有存储入口 | 先补 §3.4 与 §4.6 的存储契约。用版本化迁移或关联表保留旧调用；历史缺失作用域的行进入待归类区。验证旧库升级、重复启动、跨项目同文不合并、清除后不可恢复 |
-| #154 | DreamRunner、脱敏、超时处理 | 由调用层封装授权、预算和内部运行标记，避免强改已有运行器签名。拒绝外发时远程调用数为零 |
-| #155 | 导出提示词、解析器、导入报告 | 新增可选项目绑定与来源标记。未知角色不猜测，旧格式仍可导入。混合建议与决定的摘要不能自动变成确定指令 |
-| #156–#157 | 增量读取、检索和溯源 | 验证自采集排除、同文不同角色、无权限的直接 ID 查询、跨项目缓存隔离 |
-| #158–#159 | 整理与 MCP 接口 | 跑通 §4.6，验证只读客户端不可修改记忆及无启动 hook 的主动读取 |
-| #160–#161 | 看板、评测资产 | 先用 §0 固定样例验证摘要与来源，再按 §7.0 做真实任务对照 |
+| #153 | SQLite、WAL、原有存储入口、`legacy/` 归档与 Baseline A 保留 | 尚无已合入代码，直接实现 §3.4 与 §4.6 的 v2.2 存储契约：核心表带 `project_id`，新增 `projects`、`project_watermarks`、`suppressed_evidence`；无法识别项目的导入进入待归类区。验证重复启动、跨项目同文不合并、显式清除后不可恢复 |
+| #154 | [PR #164](https://github.com/yefuyou/linkloom/pull/164) 的 DreamRunner、`api_runner`、`fake_runner`、脱敏、超时处理（约 95% 复用） | `cli_runner.py` 只补一个很小的向后兼容补丁：环境变量白名单放行内部运行标记 `LINKLOOM_V2_INTERNAL_RUN_ID`，并支持可选 `cwd` 与防落盘参数。外发授权与每日额度上限放在调用层的薄包装里。拒绝外发时远程调用数为零 |
+| #155 | 导出提示词、解析器、导入报告 | 新增可选 `--project` 绑定（未指定进待归类区），写入 `origin=import`、`actor=unknown`。未知角色不猜测，旧格式仍可导入。混合建议与决定的摘要标 `unverified`，不能自动变成确定指令 |
+| #156 | 只读 JSONL 扫描、offset、坏行容错、脱敏 | 默认关闭后台采集，只扫已授权项目；解析 `actor` 与稳定 `event_id`，offset 补 `file_generation`；按内部运行标记排除自采集日志 |
+| #157 | 无向量 L0/L1/L2、FTS5 与双时间线、blame | 公开函数强制 `project_id` 并在 FTS 前过滤；拒绝跨项目直接按 `node_id` 查询；缓存键含 `(project_id, snapshot_id)`；提供 §0 的结构化 `HandoffSummary` 渲染 |
+| #158 | 不可变快照、冲突三分类、时间归一化、fake runner 测试 | 落地 §4.6 的冻结水位、事务外调模型、事务内复核与 CAS；加按项目 advisory lock；按 `actor` 区分建议与决定；回滚写 `suppressed_evidence`；`pin` 前做 L0 预算预检；复用 #157 的 `HandoffSummary` 渲染 |
+| #159 | `mcp_server.py` 最小挂载、只读查询工具 | MCP 默认只读，写、采、整理分别显式授权；会话绑定已授权 `project_id`；MCP 不提供 `memory_pin` / `memory_rollback`；v2.2 只交付 1 套主力 CLI 插件模板 |
+| #160 | `127.0.0.1`、Origin 校验、四视图、Pin / Rollback | 首屏显示当前项目、整理状态、§0 交接摘要与一键复制，原四视图下沉到详情页；失败保留上次成功摘要；加授权开关与项目清除确认 |
+| #161 | Baseline A/B/v2、gold 隔离、分表、基础设施失败另报 | 分两阶段：先做 §0 回放、越权零容忍测试与 §7.0 以预设单测和确定性规则为主判定的交接对照；再做 §7.1 三组对比与单项消融，消融须包含 `v2 without Dreaming` 与 `v2 without temporal filter` |
 
-集成顺序：先约定 #153 的字段与旧库兼容，再接入采集和整理，最后验证新会话。契约尚未落地时可用 fixture 并行开发，禁止以跨项目默认可见作为临时兼容方案。
+集成顺序：先落地 #153 的 v2.2 存储契约，再接入采集和整理，最后验证新会话。契约尚未落地时可用 fixture 并行开发，禁止以跨项目默认可见作为临时兼容方案。
+
+#### 最小跨模块契约
+
+| 契约 | 约定 |
+|---|---|
+| `project_id` | 所有核心表、HEAD、水位、缓存键与公开查询都带 `project_id`；无法识别的内容进待归类区，不跨项目可见 |
+| `ingest_seq` | 按项目在单写锁事务内单调分配；Dream 水位按已提交的 `ingest_seq` 推进 |
+| `actor` | `user` / `assistant` / `tool` / `unknown`；助手建议与工具输出不构成用户决定 |
+| `origin` | 记录来源（`cli_jsonl` / `import` / `dropin` / `mcp` / 内部运行）；内部运行日志不回采 |
+| `epistemic_status` | `idea` / `confirmed_decision` / `implementation_observation` / `unverified`；只有 `confirmed_decision` 可作为确定指令进入 L0 |
+| 项目 `HEAD` 与 `watermark` | 每个项目独立的 HEAD 与消费水位；发布用 `BEGIN IMMEDIATE` 并按预期父版本 CAS 切换 HEAD |
+| `suppressed_evidence` | 回滚写入墓碑；相同旧证据不得自动复活已撤销结论；清除项目时一并删除 |
+| `HandoffSummary` | 由项目当前 HEAD 的 L0/L1 确定性渲染；#157、#158、#160 共用同一渲染 |
+| MCP | 默认只读；写、采、整理分别显式授权；不暴露 Pin 与回滚 |
 
 ### 文档与实现边界
 
