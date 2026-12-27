@@ -1,0 +1,6 @@
+I am a data engineer in Berlin.
+I use dbt and Airflow every day.
+
+Currently migrating a warehouse from Redshift to BigQuery.
+
+Decided last spring to drop Hadoop.
