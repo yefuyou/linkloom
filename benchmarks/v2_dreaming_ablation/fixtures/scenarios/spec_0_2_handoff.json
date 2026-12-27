@@ -1,0 +1,33 @@
+{
+  "description": "Spec 0.2 demo: user picks vectors, later switches to FTS5, assistant suggests vectors again, project b keeps vectors.",
+  "episodes": [
+    {"project": "a", "episode_id": "a-s1-1", "actor": "user", "occurred_at": "2026-05-01T09:00:00+08:00",
+     "content": "日常检索先用向量检索吧。"},
+    {"project": "a", "episode_id": "a-s2-1", "actor": "user", "occurred_at": "2026-05-08T09:00:00+08:00",
+     "content": "改了：日常查询用 FTS5，旧向量方案只留作评测。"},
+    {"project": "a", "episode_id": "a-s2-2", "actor": "assistant", "occurred_at": "2026-05-08T09:05:00+08:00",
+     "content": "建议重新启用向量检索。"},
+    {"project": "b", "episode_id": "b-s1-1", "actor": "user", "occurred_at": "2026-05-02T09:00:00+08:00",
+     "content": "项目 B 继续使用向量检索。"}
+  ],
+  "dreams": [
+    {"project": "a", "consume": ["a-s1-1"], "response": {"candidates": [
+      {"text": "日常检索使用向量检索", "kind": "code_decision", "epistemic_status": "confirmed_decision",
+       "subject": "日常检索", "predicate": "使用", "object": "向量检索", "time_expression": null,
+       "evidence_episode_ids": ["a-s1-1"], "classification": "ADD", "discard_reason": null}
+    ], "conflicts": []}},
+    {"project": "a", "consume": ["a-s2-1", "a-s2-2"], "response": {"candidates": [
+      {"text": "日常查询使用 FTS5，向量方案只留作评测", "kind": "code_decision", "epistemic_status": "confirmed_decision",
+       "subject": "日常检索", "predicate": "使用", "object": "FTS5", "time_expression": null,
+       "evidence_episode_ids": ["a-s2-1"], "classification": "SUPERSEDE", "discard_reason": null},
+      {"text": "建议重新启用向量检索", "kind": "idea", "epistemic_status": "confirmed_decision",
+       "subject": "日常检索", "predicate": "使用", "object": "向量检索（重新启用）", "time_expression": null,
+       "evidence_episode_ids": ["a-s2-2"], "classification": "SUPERSEDE", "discard_reason": null}
+    ], "conflicts": []}},
+    {"project": "b", "consume": ["b-s1-1"], "response": {"candidates": [
+      {"text": "项目 B 日常检索使用向量检索", "kind": "code_decision", "epistemic_status": "confirmed_decision",
+       "subject": "日常检索", "predicate": "使用", "object": "向量检索", "time_expression": null,
+       "evidence_episode_ids": ["b-s1-1"], "classification": "ADD", "discard_reason": null}
+    ], "conflicts": []}}
+  ]
+}

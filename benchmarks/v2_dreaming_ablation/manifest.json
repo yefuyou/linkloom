@@ -1,0 +1,46 @@
+{
+  "name": "v2_dreaming_ablation",
+  "version": 1,
+  "kind": "synthetic",
+  "description": "Coding Agent multi-session evolution fixtures with recorded fake Dreaming responses.",
+  "scenarios": [
+    "architecture_reversal",
+    "coexisting_preferences",
+    "debug_noise",
+    "naming_convention",
+    "same_name_projects",
+    "spec_0_2_handoff",
+    "unconfirmed_suggestion"
+  ],
+  "fixture_sha256": {
+    "scenarios/architecture_reversal.json": "8d3132e1ce01bf7ac8353216db6f72215655d9ceb810d027250830adfbd3e68e",
+    "queries/architecture_reversal.queries.json": "cb3475feb1f45b5af0bd7a0032d0d0b8662faf217f0fe1cc39c430998ee78081",
+    "scenarios/coexisting_preferences.json": "81f6cb506473a20c902dd01f10b4f8c0d65545603f0b371dcb8b0f33573bb566",
+    "queries/coexisting_preferences.queries.json": "ee6974f4f0ac53493d2a1f206f34f4de5790133fac040215f433e23cac541784",
+    "scenarios/debug_noise.json": "f8c340842875ce1f6a35cc837c7b6dde4c4a49fecec11c0fbc191c996aadc291",
+    "queries/debug_noise.queries.json": "2186c564a3b3ea8c071281d549a2d1e877f2c14d4d0a4ee66b2d076a2b6ea3da",
+    "scenarios/naming_convention.json": "fbbed77db93b027fcb57bab0934382bb9b15d3eb81e00ade91d4c6fd47315b2a",
+    "queries/naming_convention.queries.json": "fbae34a0032e67eaa838fbbf4a2e91a7e939d13420c3daeb381e94fa454a00f5",
+    "scenarios/same_name_projects.json": "bdbb4a53dcfdcdd03997cc808bb0a4934b76b9f90259f1f1923b7d3ad50e9f1f",
+    "queries/same_name_projects.queries.json": "55b83c1d7a0e10ee4a141e4e171796c879c032b037aa57936c0ae752123ced34",
+    "scenarios/spec_0_2_handoff.json": "9f8f027144514a0636cacf447132ecab78218d0b2b1ec1b50c397089472fa42b",
+    "queries/spec_0_2_handoff.queries.json": "797277785db88d14daef8565f2b42edef86213bd7c99045e361adb9f09246380",
+    "scenarios/unconfirmed_suggestion.json": "cad19d6150f0595ce3cc6fa27fa1d6dff511ab7c7062b7a6db512cf9b412a213",
+    "queries/unconfirmed_suggestion.queries.json": "f296870a4b970e0e3f76a1b5db39fe44960156da3bbecc0e7adac08a0f8de39f"
+  },
+  "longmemeval": {
+    "source": "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned",
+    "license": "MIT",
+    "subsets": [
+      "knowledge-update",
+      "temporal-reasoning"
+    ],
+    "status": "not_downloaded",
+    "oracle_50": {
+      "status": "previously_used",
+      "use": "diagnostic_only",
+      "reference": "benchmarks/memoryagentbench/longmemeval-oracle.md"
+    },
+    "reported_as": "NOT_EVALUATED"
+  }
+}

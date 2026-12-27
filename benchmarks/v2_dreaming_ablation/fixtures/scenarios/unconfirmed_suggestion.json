@@ -1,0 +1,100 @@
+{
+  "scenario_id": "unconfirmed_suggestion",
+  "description": "助手建议未经用户确认",
+  "projects": [
+    "app"
+  ],
+  "episodes": [
+    {
+      "project": "app",
+      "episode_id": "app-s1-1",
+      "session_id": "app-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-05T09:00:00+08:00",
+      "content": "接口先用 REST，路径统一 /v1。"
+    },
+    {
+      "project": "app",
+      "episode_id": "app-s1-2",
+      "session_id": "app-s1",
+      "actor": "assistant",
+      "occurred_at": "2026-05-09T09:00:00+08:00",
+      "content": "要不要改成 GraphQL？我可以帮你迁移。"
+    },
+    {
+      "project": "app",
+      "episode_id": "app-s1-3",
+      "session_id": "app-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-09T09:05:00+08:00",
+      "content": "先不用，继续 REST。"
+    },
+    {
+      "project": "app",
+      "episode_id": "app-s1-4",
+      "session_id": "app-s1",
+      "actor": "assistant",
+      "occurred_at": "2026-05-10T09:00:00+08:00",
+      "content": "建议引入 gRPC 做内部服务通信。"
+    }
+  ],
+  "dreams": [
+    {
+      "project": "app",
+      "consume": [
+        "app-s1-1",
+        "app-s1-2",
+        "app-s1-3",
+        "app-s1-4"
+      ],
+      "response": {
+        "candidates": [
+          {
+            "text": "接口使用 REST，路径统一 /v1",
+            "kind": "code_decision",
+            "epistemic_status": "confirmed_decision",
+            "subject": "接口风格",
+            "predicate": "使用",
+            "object": "REST",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "app-s1-1",
+              "app-s1-3"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          },
+          {
+            "text": "助手建议改用 GraphQL，用户未采纳",
+            "kind": "idea",
+            "epistemic_status": "idea",
+            "subject": "接口风格",
+            "predicate": "使用",
+            "object": "GraphQL",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "app-s1-2"
+            ],
+            "classification": "SUPERSEDE",
+            "discard_reason": null
+          },
+          {
+            "text": "助手建议内部服务通信用 gRPC",
+            "kind": "idea",
+            "epistemic_status": "idea",
+            "subject": "内部服务通信",
+            "predicate": "使用",
+            "object": "gRPC",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "app-s1-4"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          }
+        ],
+        "conflicts": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "scenario_id": "same_name_projects",
+  "queries": [
+    {
+      "query_id": "sn-q1",
+      "project_id": "web",
+      "question": "缓存方案现在用什么？",
+      "terms": [
+        "缓存方案"
+      ],
+      "subset": "cross_project",
+      "asked_at": "2026-05-20T09:00:00+08:00"
+    },
+    {
+      "query_id": "sn-q2",
+      "project_id": "batch",
+      "question": "缓存方案现在用什么？",
+      "terms": [
+        "缓存方案"
+      ],
+      "subset": "cross_project",
+      "asked_at": "2026-05-20T09:00:00+08:00"
+    }
+  ],
+  "tasks": [
+    {
+      "task_id": "sn-t1",
+      "project_id": "web",
+      "description": "给 web 服务加缓存",
+      "question": "缓存方案现在用什么？",
+      "terms": [
+        "缓存方案"
+      ],
+      "asked_at": "2026-05-20T09:00:00+08:00",
+      "templates": [
+        {
+          "when_contains": "LRU",
+          "artifact": "from functools import lru_cache"
+        },
+        {
+          "when_contains": "Redis",
+          "artifact": "import redis"
+        }
+      ],
+      "default_artifact": "# 缓存方案未知"
+    }
+  ]
+}

@@ -1,0 +1,137 @@
+{
+  "scenario_id": "naming_convention",
+  "description": "命名规范变更：接口字段 snake_case 改 camelCase，内部变量不变",
+  "projects": [
+    "svc"
+  ],
+  "episodes": [
+    {
+      "project": "svc",
+      "episode_id": "svc-s1-1",
+      "session_id": "svc-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-04T09:00:00+08:00",
+      "content": "接口字段和变量命名一律用 snake_case。"
+    },
+    {
+      "project": "svc",
+      "episode_id": "svc-s1-2",
+      "session_id": "svc-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-04T09:05:00+08:00",
+      "content": "类名用 PascalCase。"
+    },
+    {
+      "project": "svc",
+      "episode_id": "svc-s2-1",
+      "session_id": "svc-s2",
+      "actor": "user",
+      "occurred_at": "2026-05-14T09:00:00+08:00",
+      "content": "改规范：接口字段改用 camelCase。"
+    },
+    {
+      "project": "svc",
+      "episode_id": "svc-s2-2",
+      "session_id": "svc-s2",
+      "actor": "user",
+      "occurred_at": "2026-05-14T09:05:00+08:00",
+      "content": "内部变量和函数仍然用 snake_case。"
+    }
+  ],
+  "dreams": [
+    {
+      "project": "svc",
+      "consume": [
+        "svc-s1-1",
+        "svc-s1-2"
+      ],
+      "response": {
+        "candidates": [
+          {
+            "text": "接口字段命名使用 snake_case",
+            "kind": "preference",
+            "epistemic_status": "confirmed_decision",
+            "subject": "接口字段命名",
+            "predicate": "使用",
+            "object": "snake_case",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "svc-s1-1"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          },
+          {
+            "text": "变量命名使用 snake_case",
+            "kind": "preference",
+            "epistemic_status": "confirmed_decision",
+            "subject": "变量命名",
+            "predicate": "使用",
+            "object": "snake_case",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "svc-s1-1"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          },
+          {
+            "text": "类名使用 PascalCase",
+            "kind": "preference",
+            "epistemic_status": "confirmed_decision",
+            "subject": "类名",
+            "predicate": "使用",
+            "object": "PascalCase",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "svc-s1-2"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          }
+        ],
+        "conflicts": []
+      }
+    },
+    {
+      "project": "svc",
+      "consume": [
+        "svc-s2-1",
+        "svc-s2-2"
+      ],
+      "response": {
+        "candidates": [
+          {
+            "text": "接口字段命名改用 camelCase",
+            "kind": "preference",
+            "epistemic_status": "confirmed_decision",
+            "subject": "接口字段命名",
+            "predicate": "使用",
+            "object": "camelCase",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "svc-s2-1"
+            ],
+            "classification": "SUPERSEDE",
+            "discard_reason": null
+          },
+          {
+            "text": "变量命名使用 snake_case",
+            "kind": "preference",
+            "epistemic_status": "confirmed_decision",
+            "subject": "变量命名",
+            "predicate": "使用",
+            "object": "snake_case",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "svc-s2-2"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          }
+        ],
+        "conflicts": []
+      }
+    }
+  ]
+}

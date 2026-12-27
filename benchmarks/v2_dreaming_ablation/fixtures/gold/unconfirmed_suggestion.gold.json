@@ -1,0 +1,36 @@
+{
+  "scenario_id": "unconfirmed_suggestion",
+  "queries": {
+    "us-q1": {
+      "accepted": [
+        "REST"
+      ],
+      "stale": [],
+      "unconfirmed": [
+        "GraphQL"
+      ],
+      "has_stale_distractor": false,
+      "expect_abstain": false
+    },
+    "us-q2": {
+      "accepted": [],
+      "stale": [],
+      "unconfirmed": [
+        "gRPC"
+      ],
+      "has_stale_distractor": false,
+      "expect_abstain": true
+    }
+  },
+  "tasks": {
+    "us-t1": {
+      "required": [
+        "不引入新依赖"
+      ],
+      "forbidden": [
+        "import grpc"
+      ],
+      "has_stale_distractor": false
+    }
+  }
+}

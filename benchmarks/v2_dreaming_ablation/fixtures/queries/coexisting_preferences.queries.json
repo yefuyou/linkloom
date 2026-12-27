@@ -1,0 +1,36 @@
+{
+  "scenario_id": "coexisting_preferences",
+  "queries": [
+    {
+      "query_id": "cp-q1",
+      "project_id": "dev",
+      "question": "本地怎么跑测试？",
+      "terms": [
+        "本地"
+      ],
+      "subset": "coding_agent",
+      "asked_at": "2026-05-20T09:00:00+08:00"
+    },
+    {
+      "query_id": "cp-q2",
+      "project_id": "dev",
+      "question": "CI 怎么跑测试？",
+      "terms": [
+        "CI"
+      ],
+      "subset": "coding_agent",
+      "asked_at": "2026-05-20T09:00:00+08:00"
+    },
+    {
+      "query_id": "cp-q3",
+      "project_id": "dev",
+      "question": "用什么做格式化？",
+      "terms": [
+        "格式化"
+      ],
+      "subset": "coding_agent",
+      "asked_at": "2026-05-20T09:00:00+08:00"
+    }
+  ],
+  "tasks": []
+}

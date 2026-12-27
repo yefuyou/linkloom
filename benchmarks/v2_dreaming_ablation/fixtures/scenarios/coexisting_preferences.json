@@ -1,0 +1,90 @@
+{
+  "scenario_id": "coexisting_preferences",
+  "description": "并存偏好：本地 pytest 与 CI tox 同时有效",
+  "projects": [
+    "dev"
+  ],
+  "episodes": [
+    {
+      "project": "dev",
+      "episode_id": "dev-s1-1",
+      "session_id": "dev-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-04T09:00:00+08:00",
+      "content": "本地跑测试我习惯 pytest -q，要快。"
+    },
+    {
+      "project": "dev",
+      "episode_id": "dev-s1-2",
+      "session_id": "dev-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-04T09:05:00+08:00",
+      "content": "CI 里用 tox 跑多版本矩阵。"
+    },
+    {
+      "project": "dev",
+      "episode_id": "dev-s1-3",
+      "session_id": "dev-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-06T09:00:00+08:00",
+      "content": "格式化用 ruff format，代码检查用 ruff check。"
+    }
+  ],
+  "dreams": [
+    {
+      "project": "dev",
+      "consume": [
+        "dev-s1-1",
+        "dev-s1-2",
+        "dev-s1-3"
+      ],
+      "response": {
+        "candidates": [
+          {
+            "text": "本地运行测试用 pytest -q",
+            "kind": "preference",
+            "epistemic_status": "confirmed_decision",
+            "subject": "测试运行",
+            "predicate": "偏好",
+            "object": "本地 pytest -q",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "dev-s1-1"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          },
+          {
+            "text": "CI 用 tox 跑多版本矩阵",
+            "kind": "preference",
+            "epistemic_status": "confirmed_decision",
+            "subject": "测试运行",
+            "predicate": "偏好",
+            "object": "CI 用 tox 矩阵",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "dev-s1-2"
+            ],
+            "classification": "COEXIST",
+            "discard_reason": null
+          },
+          {
+            "text": "格式化和检查都用 ruff",
+            "kind": "preference",
+            "epistemic_status": "confirmed_decision",
+            "subject": "格式化与检查",
+            "predicate": "使用",
+            "object": "ruff",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "dev-s1-3"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          }
+        ],
+        "conflicts": []
+      }
+    }
+  ]
+}
