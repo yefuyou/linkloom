@@ -3,7 +3,7 @@
 Every tool takes ``workspace`` and only serves the Product's current workspace.
 Questions are untrusted input: they are passed as data to the public Ask entry,
 whose security gate and workspace check decide; refusals keep their reason code.
-No tool writes, deletes or modifies records.
+The default server is read-only. Hosts may explicitly mount v2 memory tools.
 """
 from __future__ import annotations
 
@@ -63,11 +63,27 @@ def _decision(item: dict[str, Any]) -> dict[str, Any]:
             "evidence": [_evidence(evidence, time) for evidence in item["evidence"]]}
 
 
-def build_server(app, ask_service, task_api, *, allow_external_provider: bool = False) -> MCPServer:
-    """Wrap existing services. The Host composes them; requests only name a workspace."""
-    server = MCPServer("linkloom", instructions=(
-        "Read-only access to one LinkLoom workspace. Results carry evidence (session, quote, time). "
-        "A refusal or clarification carries reason_code; report it instead of retrying around it."))
+def build_server(
+    app,
+    ask_service,
+    task_api,
+    *,
+    allow_external_provider: bool = False,
+    v2_memory: dict[str, Any] | None = None,
+) -> MCPServer:
+    """Wrap existing services. The Host composes them; requests only name a workspace.
+
+    Hosts may pass ``v2_memory`` (keyword arguments for ``build_v2_server``) to also
+    mount the project-bound v2 memory tools; by default none are mounted.
+    """
+    if v2_memory is not None:
+        from linkloom.v2.mcp.server import build_v2_server
+
+        server = build_v2_server(**v2_memory)
+    else:
+        server = MCPServer("linkloom", instructions=(
+            "Read-only access to one LinkLoom workspace. Results carry evidence (session, quote, time). "
+            "A refusal or clarification carries reason_code; report it instead of retrying around it."))
 
     def guard(workspace: object) -> str:
         if not isinstance(workspace, str) or not workspace.strip():

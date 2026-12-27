@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SessionEnd": [
+      {"hooks": [{"type": "command", "command": "if [ \"${LINKLOOM_COLLECT_CONSENT}\" = yes ]; then cd -- \"${LINKLOOM_PROJECT_PATH}\" && linkloom collect --once; fi"}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "if [ \"${LINKLOOM_COLLECT_CONSENT}\" = yes ]; then cd -- \"${LINKLOOM_PROJECT_PATH}\" && linkloom collect --once; fi"}]}
+    ]
+  }
+}
