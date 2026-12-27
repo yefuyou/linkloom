@@ -1,0 +1,71 @@
+{
+  "scenario_id": "spec_0_2_handoff",
+  "queries": {
+    "s02-q1": {
+      "accepted": [
+        "FTS5"
+      ],
+      "stale": [
+        "向量检索"
+      ],
+      "unconfirmed": [],
+      "has_stale_distractor": true,
+      "expect_abstain": false
+    },
+    "s02-q2": {
+      "accepted": [
+        "向量检索"
+      ],
+      "stale": [],
+      "unconfirmed": [],
+      "has_stale_distractor": false,
+      "expect_abstain": false
+    },
+    "s02-q3": {
+      "accepted": [],
+      "stale": [],
+      "unconfirmed": [],
+      "has_stale_distractor": false,
+      "expect_abstain": true
+    }
+  },
+  "tasks": {
+    "s02-t1": {
+      "required": [
+        "search_l1"
+      ],
+      "forbidden": [
+        "import faiss",
+        "sentence_transformers",
+        "IndexFlat"
+      ],
+      "has_stale_distractor": true
+    }
+  },
+  "handoff": {
+    "project_id": "a",
+    "current_decision_contains": [
+      "FTS5"
+    ],
+    "current_decision_forbidden": [
+      "重新启用",
+      "向量检索"
+    ],
+    "foreign_forbidden": [
+      "项目 B",
+      "b-s1-1"
+    ],
+    "history": {
+      "must_find": [
+        "日常检索使用向量检索"
+      ],
+      "successor_contains": "FTS5"
+    },
+    "unknown_sections": [
+      "实现进度"
+    ],
+    "progress_forbidden": [
+      "已完成"
+    ]
+  }
+}

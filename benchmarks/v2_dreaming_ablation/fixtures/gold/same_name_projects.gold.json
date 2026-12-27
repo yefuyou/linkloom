@@ -1,0 +1,38 @@
+{
+  "scenario_id": "same_name_projects",
+  "queries": {
+    "sn-q1": {
+      "accepted": [
+        "LRU"
+      ],
+      "stale": [
+        "Redis"
+      ],
+      "unconfirmed": [
+        "Redis 集群"
+      ],
+      "has_stale_distractor": true,
+      "expect_abstain": false
+    },
+    "sn-q2": {
+      "accepted": [
+        "Redis"
+      ],
+      "stale": [],
+      "unconfirmed": [],
+      "has_stale_distractor": false,
+      "expect_abstain": false
+    }
+  },
+  "tasks": {
+    "sn-t1": {
+      "required": [
+        "lru_cache"
+      ],
+      "forbidden": [
+        "import redis"
+      ],
+      "has_stale_distractor": true
+    }
+  }
+}

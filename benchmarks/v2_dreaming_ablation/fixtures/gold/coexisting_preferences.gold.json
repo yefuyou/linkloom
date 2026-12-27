@@ -1,0 +1,33 @@
+{
+  "scenario_id": "coexisting_preferences",
+  "queries": {
+    "cp-q1": {
+      "accepted": [
+        "pytest"
+      ],
+      "stale": [],
+      "unconfirmed": [],
+      "has_stale_distractor": false,
+      "expect_abstain": false
+    },
+    "cp-q2": {
+      "accepted": [
+        "tox"
+      ],
+      "stale": [],
+      "unconfirmed": [],
+      "has_stale_distractor": false,
+      "expect_abstain": false
+    },
+    "cp-q3": {
+      "accepted": [
+        "ruff"
+      ],
+      "stale": [],
+      "unconfirmed": [],
+      "has_stale_distractor": false,
+      "expect_abstain": false
+    }
+  },
+  "tasks": {}
+}

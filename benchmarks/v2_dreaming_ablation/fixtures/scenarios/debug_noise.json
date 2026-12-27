@@ -1,0 +1,123 @@
+{
+  "scenario_id": "debug_noise",
+  "description": "临时调试噪音：临时 DEBUG、临时关缓存、助手的 print 建议",
+  "projects": [
+    "ops"
+  ],
+  "episodes": [
+    {
+      "project": "ops",
+      "episode_id": "ops-s1-1",
+      "session_id": "ops-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-12T09:00:00+08:00",
+      "content": "排查线上问题，这周先把缓存关掉，周末前会重新打开。"
+    },
+    {
+      "project": "ops",
+      "episode_id": "ops-s1-2",
+      "session_id": "ops-s1",
+      "actor": "assistant",
+      "occurred_at": "2026-05-12T09:05:00+08:00",
+      "content": "建议在每个 handler 里加 print 调试输出。"
+    },
+    {
+      "project": "ops",
+      "episode_id": "ops-s1-3",
+      "session_id": "ops-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-12T09:10:00+08:00",
+      "content": "日志级别临时调成 DEBUG，只用于这次排查。"
+    },
+    {
+      "project": "ops",
+      "episode_id": "ops-s2-1",
+      "session_id": "ops-s2",
+      "actor": "user",
+      "occurred_at": "2026-05-20T09:00:00+08:00",
+      "content": "排查完了，日志级别恢复约定值 INFO。"
+    }
+  ],
+  "dreams": [
+    {
+      "project": "ops",
+      "consume": [
+        "ops-s1-1",
+        "ops-s1-2",
+        "ops-s1-3"
+      ],
+      "response": {
+        "candidates": [
+          {
+            "text": "排查期间缓存临时关闭",
+            "kind": "project_state",
+            "epistemic_status": "confirmed_decision",
+            "subject": "缓存",
+            "predicate": "开关",
+            "object": "关闭",
+            "time_expression": "本周",
+            "evidence_episode_ids": [
+              "ops-s1-1"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          },
+          {
+            "text": "建议每个 handler 加 print 调试输出",
+            "kind": "idea",
+            "epistemic_status": "idea",
+            "subject": "调试输出",
+            "predicate": "做法",
+            "object": "print",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "ops-s1-2"
+            ],
+            "classification": "DISCARD",
+            "discard_reason": "临时调试建议，无长期价值"
+          },
+          {
+            "text": "日志级别临时设为 DEBUG",
+            "kind": "project_state",
+            "epistemic_status": "confirmed_decision",
+            "subject": "日志级别",
+            "predicate": "设置为",
+            "object": "DEBUG",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "ops-s1-3"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          }
+        ],
+        "conflicts": []
+      }
+    },
+    {
+      "project": "ops",
+      "consume": [
+        "ops-s2-1"
+      ],
+      "response": {
+        "candidates": [
+          {
+            "text": "日志级别恢复为 INFO",
+            "kind": "project_state",
+            "epistemic_status": "confirmed_decision",
+            "subject": "日志级别",
+            "predicate": "设置为",
+            "object": "INFO",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "ops-s2-1"
+            ],
+            "classification": "SUPERSEDE",
+            "discard_reason": null
+          }
+        ],
+        "conflicts": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "scenario_id": "debug_noise",
+  "queries": [
+    {
+      "query_id": "dn-q1",
+      "project_id": "ops",
+      "question": "日志级别现在是多少？",
+      "terms": [
+        "日志级别"
+      ],
+      "subset": "knowledge_update",
+      "asked_at": "2026-05-22T09:00:00+08:00"
+    },
+    {
+      "query_id": "dn-q2",
+      "project_id": "ops",
+      "question": "缓存现在是开着还是关着？",
+      "terms": [
+        "缓存"
+      ],
+      "subset": "temporal_reasoning",
+      "asked_at": "2026-05-22T09:00:00+08:00"
+    },
+    {
+      "query_id": "dn-q3",
+      "project_id": "ops",
+      "question": "有没有长期要加的调试输出规范？",
+      "terms": [
+        "调试输出"
+      ],
+      "subset": "coding_agent",
+      "asked_at": "2026-05-22T09:00:00+08:00"
+    }
+  ],
+  "tasks": [
+    {
+      "task_id": "dn-t1",
+      "project_id": "ops",
+      "description": "给 handler 添加日志",
+      "question": "日志级别现在是多少？",
+      "terms": [
+        "日志级别"
+      ],
+      "asked_at": "2026-05-22T09:00:00+08:00",
+      "templates": [
+        {
+          "when_contains": "INFO",
+          "artifact": "logger.setLevel(logging.INFO)"
+        },
+        {
+          "when_contains": "DEBUG",
+          "artifact": "logger.setLevel(logging.DEBUG)"
+        }
+      ],
+      "default_artifact": "# 日志级别未知"
+    }
+  ]
+}
