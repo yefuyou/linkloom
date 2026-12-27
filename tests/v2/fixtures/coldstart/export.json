@@ -1,0 +1,8 @@
+[
+  "Likes concise answers",
+  {"content": "Maintains the LinkLoom project", "section": "Projects", "time": "2024-03-05", "still_valid": true, "source": "memory", "role": "assistant"},
+  {"text": "Chose SQLite over Postgres", "category": "决定", "date": "2024-04", "still_valid": "unknown", "role": "user"},
+  {"content": "Plays guitar", "section": "Profile"},
+  {"foo": "bar"},
+  42
+]
