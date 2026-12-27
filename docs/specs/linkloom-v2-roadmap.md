@@ -1,11 +1,11 @@
 # LinkLoom v2 Parallel Implementation Roadmap
 
-> **版本**：Roadmap v2.1 · 2026-12-27  
-> **依据 Spec**：[`docs/specs/linkloom-v2-dreaming-spec.md`](linkloom-v2-dreaming-spec.md)  
+> **版本**：Roadmap v2.3 · 2026-12-28（对齐 Dreaming Spec v2.3 旗舰 RFC）  
+> **依据 Spec**：[`docs/specs/linkloom-v2-dreaming-spec.md`](linkloom-v2-dreaming-spec.md)。产品行为、安全边界与跨模块契约以 Spec 为准；任务编号、Wave 与文件所有权以本文和对应 Issue 为准。  
 > **跟踪 Issue**：[#163](https://github.com/yefuyou/linkloom/issues/163)  
 > **代码核查快照**：`master` = `9de6c61a5af85f04f2c1839ad5083ae42f25a223`  
 > **口径**：本文与 GitHub Issues `#153`–`#163` **一一对应**。`v2-0x` 编号、Wave、依赖、包路径以对应 Issue 正文为准。若本文与 Issue 正文冲突，以 Issue 正文为准，并先改文档再开工。  
-> **本 Spec PR 不改代码、不删模块。** 会议待办 / 审批 UI / Glossary 的归档由 [#153](https://github.com/yefuyou/linkloom/issues/153) 执行，移动到 `legacy/`，不是本文件直接授权删除。
+> **文档 PR 不改代码、不删模块。** 会议待办 / 审批 UI / Glossary 的归档由 [#153](https://github.com/yefuyou/linkloom/issues/153) 执行，移动到 `legacy/`，不是本文件直接授权删除。
 
 ---
 
@@ -429,3 +429,90 @@ Roadmap 完成，当且仅当：
 - 无 API Key 能走通：`linkloom import` → L2 → `linkloom dream`（fake 或本机 CLI）→ L0 → MCP 渐进披露 → `linkloom dashboard` 的 Pin/Rollback；
 - Baseline A 旧检索测试仍绿；
 - `#161` 合成三路报告可复现；真实模型表要么有数，要么明确尚未评测。
+
+
+---
+
+## 10. 从 Spec 迁出的实施与历史记录
+
+以下内容原在 Spec 中，v2.3 整理时迁到本文，使 Spec 只保留终态设计。
+
+### 10.1 文档修订记录
+
+- v2.2：定义 DreamTapir 记忆工作流与增量验收标准（#163）。
+- v2.2.1：收紧 P0/P1 契约与第十章；同步修订 #153、#159 正文，并给 #155–#158、#160–#161 追加增量验收备注。未改 Python 源码，未删除现有模块，未调用收费模型。
+- v2.3：旗舰 RFC 整理。Spec 与本文分离；三层架构与 Dreaming 前置于 Onboarding；安全、隔离与并发规则合并为 Spec §5；补齐中文 FTS5、冷启动待确认分区、三层自采集防护、`pin_scope`、L0 计数标尺与 `project_id` 归属优先级；纳入 PR #166 的梦境花园呈现方向。
+
+### 10.2 v1 代码路径对照（按 `master` = `9de6c61` 核对）
+
+**v1 日常检索栈（保留为 Eval Baseline A）**
+
+- `src/linkloom/indexing/bm25.py`、`src/linkloom/indexing/vector.py`（`SentenceTransformerEmbedder`，默认 `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`）
+- `src/linkloom/retrieval_v2/`（BM25 / Dense / Hybrid）
+- `src/linkloom/rerank/`（本地 cross-encoder；`model_cache.py` 固定 `BAAI/bge-reranker-base` 与 `BAAI/bge-reranker-v2-m3`，ONNX 推理见 `local.py`）
+- `.env.example` 默认 `LINKLOOM_RETRIEVAL_MODE=hybrid`，需要 `retrieval` / `rerank` extra
+- `scripts/run_retrieval_v2_benchmark.py`、`scripts/bench_rerank.py`：保留为对照工具
+
+**v1 人工审批门**
+
+- 通用记忆：`src/linkloom/memory/lifecycle.py` 的 `propose` / `confirm` / `revoke`；CLI 见 `src/linkloom/cli.py` 的 `memory` 子命令
+- 会议待办审核：`src/linkloom/ui/meeting_task_review.py`、`src/linkloom/ui/task_review.py`、`src/linkloom/ui/static/product-task-review.js`
+- 产品页：`src/linkloom/ui/static/product.html`（会议 / 待办 / 决定 / 提问）
+
+**可复用的时序、溯源与基础设施**
+
+| 路径 | 用途 |
+|---|---|
+| `src/linkloom/decision_memory/` | 时序、supersession、证据链语义 |
+| `src/linkloom/temporal_graph/` | 只读图谱与 `Evidence` 哈希（`quote_sha256`、`line_start` / `line_end`） |
+| `src/linkloom/semantic_ingestion/evidence.py` | 行号 / hash 溯源 |
+| `src/linkloom/runtime/checkpoint.py` | SQLite 持久化经验 |
+| `src/linkloom/agents/model_adapter.py`、`src/linkloom/agents/providers/` | Eval / CI 的可选 API Provider（`gemini_api.py`、`deepseek_api.py`） |
+| `src/linkloom/memory/redaction.py`、`src/linkloom/observability/redaction.py` | 确定性脱敏规则 |
+| `src/linkloom/mcp_server.py` | stdio MCP 骨架；当前为只读四工具 `ask`、`list_decisions`、`get_decision_history`、`list_tasks`，绑定会议 Workspace |
+| `src/linkloom/evaluation/` | 评测 runner / result adapter |
+| `benchmarks/memoryagentbench/` | 已有 LongMemEval Oracle 材料与适配 |
+| `src/linkloom/ui/`（`__main__.py`、`server.py`） | v1 本地 UI 启动方式；v2 看板不复用其会议审核信息架构 |
+
+`master` 上 `src/linkloom/cli.py` 现有子命令为 `scan` / `ask` / `connect` / `run` / `trace` / `agent` / `memory` / `eval`。`master` 没有 SQLite FTS5 用法。`master` 上不存在 `src/linkloom/orchestration/`（该包在未合入的 `feat/multi-agent` 上）。
+
+**归档清单（由 #153 移动到 `legacy/`，附 `legacy/README.md`）**
+
+- 会议待办抽取：`src/linkloom/semantic_ingestion/meeting_tasks_v2.py`、`meeting_tasks_v3.py`、`src/linkloom/tasks/`
+- 强人工审批 UI：`src/linkloom/ui/meeting_task_review.py`、`src/linkloom/ui/task_review.py`、`src/linkloom/ui/static/product-task-review.js`、`src/linkloom/ui/static/tasks.html`
+- Glossary / Tier 2 会议术语：`src/linkloom/memory/tier2.py`（`Tier2Category.GLOSSARY`）、`src/linkloom/ui/feedback_memory.py`
+- 会议产品页：`src/linkloom/ui/static/product.html` 的会议 / 待办 / 决定导航
+
+归档是移动，不是从 git 历史抹掉。`indexing/` 与 `retrieval_v2/` 不在归档范围内。
+
+### 10.3 v2.1 → v2.2 增量交付
+
+先按现有 PR 做差异检查，已有实现通过对应验收即可复用。未覆盖项可用后续补丁完成，无需重开任务或重命名工程。#153 在 v2.2 时尚未合入任何代码，因此不做「旧库迁移」或「外挂关联表」，直接按 v2.2 存储契约实现。#153 与 #159 的 Issue 正文已按 v2.2.1 修订；#155–#158、#160–#161 以增量验收备注指向 Spec 的跨模块契约（现为 Spec §5.1）。
+
+| 原任务 | 保留 | 补丁与验收 |
+|---|---|---|
+| #153 | SQLite、WAL、原有存储入口、`legacy/` 归档与 Baseline A 保留 | 直接实现 v2.2 存储契约：核心表带 `project_id`，新增 `projects`、`project_watermarks`、`suppressed_evidence`；无法识别项目的导入进入待归类区。验证重复启动、跨项目同文不合并、显式清除后不可恢复 |
+| #154 | [PR #164](https://github.com/yefuyou/linkloom/pull/164) 的 DreamRunner、`api_runner`、`fake_runner`、脱敏、超时处理（约 95% 复用） | `cli_runner.py` 只补一个很小的向后兼容补丁：环境变量白名单放行 `LINKLOOM_V2_INTERNAL_RUN_ID`，并支持可选 `cwd` 与防落盘参数（已在 PR #164 commit `0a52040` 完成）。外发授权与每日额度上限放在调用层的薄包装里。拒绝外发时远程调用数为零 |
+| #155 | 导出提示词、解析器、导入报告 | 新增可选 `--project` 绑定（未指定进待归类区），写入 `origin=import`、`actor=unknown`。未知角色不猜测，旧格式仍可导入。混合建议与决定的摘要标 `unverified`，不能自动变成确定指令 |
+| #156 | 只读 JSONL 扫描、offset、坏行容错、脱敏 | 默认关闭后台采集，只扫已授权项目；解析 `actor` 与稳定 `event_id`，offset 补 `file_generation`；按内部运行标记排除自采集日志 |
+| #157 | 无向量 L0/L1/L2、FTS5 与双时间线、blame | 公开函数强制 `project_id` 并在 FTS 前过滤；拒绝跨项目直接按 `node_id` 查询；缓存键含 `(project_id, snapshot_id)`；提供结构化 `HandoffSummary` 渲染 |
+| #158 | 不可变快照、冲突三分类、时间归一化、fake runner 测试 | 落地冻结水位、事务外调模型、事务内复核与 CAS；加按项目 advisory lock；按 `actor` 区分建议与决定；回滚写 `suppressed_evidence`；`pin` 前做 L0 预算预检；复用 #157 的 `HandoffSummary` 渲染 |
+| #159 | `mcp_server.py` 最小挂载、只读查询工具 | MCP 默认只读，写、采、整理分别显式授权；会话绑定已授权 `project_id`；MCP 不提供 `memory_pin` / `memory_rollback`；首版只交付 1 套主力 CLI 插件模板 |
+| #160 | `127.0.0.1`、Origin 校验、四视图、Pin / Rollback | 首屏显示当前项目、整理状态、交接摘要与一键复制，原四视图下沉到详情页；失败保留上次成功摘要；加授权开关与项目清除确认 |
+| #161 | Baseline A/B/v2、gold 隔离、分表、基础设施失败另报 | 分两阶段：先做 §0 回放、越权零容忍测试与以预设单测和确定性规则为主判定的交接对照；再做三组对比与单项消融，消融须包含 `v2 without Dreaming` 与 `v2 without temporal filter` |
+
+集成顺序：先落地 #153 的存储契约，再接入采集和整理，最后验证新会话。契约尚未落地时可用 fixture 并行开发，禁止以跨项目默认可见作为临时兼容方案。
+
+任何实现 PR 必须列出 `REUSE / EXTEND / NEW / ARCHIVE` 路径，并保持 Baseline A 代码可运行，直到三路评测完成。
+
+### 10.4 v2.3 新增的增量要求
+
+| 任务 | v2.3 增量 |
+|---|---|
+| #153 | `l1_fts` 使用 `tokenize='trigram'`；`l1_nodes` 使用 `pin_scope: none \| l1 \| l0`；`projects` 记录归属来源，支持 Spec §5.2 的归属优先级 |
+| #154 | 内部 Dream 调用默认 `cwd` 指向 `~/.linkloom/v2/internal-runner/`，并默认启用官方禁落盘参数 |
+| #155 | 导入结果进入 `HandoffSummary` 的「待确认迁移记忆」分区；可选批量确认 |
+| #156 | 三层自采集防护（路径前缀、运行标识、`[LINKLOOM_INTERNAL_DREAM_RUN]` 哨兵），见 [PR #165](https://github.com/yefuyou/linkloom/pull/165) |
+| #157 | 少于 3 个字符的查询走标准 SQL 子串匹配兜底；`HandoffSummary` 输出待确认迁移记忆分区 |
+| #158 | 内部提示词首行写入哨兵；墓碑按规范化 `(subject, predicate)` 匹配；L0 预算统一用 `tiktoken` `o200k_base` 计数，主题目录超 600 tokens 时 Top-K 折叠 |
+| #160 | 工作台保持可查证核心视图；梦境花园呈现层（PR #166）只读引擎数据，作为后续呈现层方向 |
