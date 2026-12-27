@@ -74,6 +74,7 @@ class Env:
         self.background_enabled = False
         self.internal_log_paths: tuple[Path, ...] = ()
         self.internal_run_ids: frozenset[str] = frozenset()
+        self.internal_runner_dir: Path | None = None
 
     @property
     def config(self) -> CollectConfig:
@@ -85,6 +86,7 @@ class Env:
             background_enabled=self.background_enabled,
             internal_log_paths=self.internal_log_paths,
             internal_run_ids=self.internal_run_ids,
+            internal_runner_dir=self.internal_runner_dir,
         )
 
     @property
@@ -630,18 +632,17 @@ def test_internal_run_id_from_env_is_excluded(env: Env) -> None:
     assert env.sink.episodes[0]["run_id"] == "run-unrelated"  # kept as provenance, not excluded
 
 
-def test_registered_internal_ids_markers_and_flags_are_excluded(env: Env) -> None:
+def test_registered_internal_ids_and_flags_are_excluded(env: Env) -> None:
     env.internal_run_ids = frozenset({"run-cfg"})
     a = str(env.root_a)
     _write(env.claude_file, [
         claude_line("m1", "from config", cwd=a, run_id="run-cfg", sessionId="s1"),
         claude_line("m2", "from param", cwd=a, run_id="run-param", sessionId="s2"),
-        claude_line("m3", "dream prompt\nlinkloom-internal-run:run-zzz", cwd=a, sessionId="s3"),
         claude_line("m4", "flagged", cwd=a, linkloom_internal=True, sessionId="s4"),
         claude_line("m5", "kept", cwd=a),
     ])  # fmt: skip
     report = env.run([CLAUDE], internal_run_ids=["run-param"])
-    assert report.skipped_internal == 4
+    assert report.skipped_internal == 3
     assert [e["content"] for e in env.sink.episodes] == ["kept"]
 
 
@@ -796,3 +797,163 @@ def test_same_text_same_offset_in_two_files_is_not_merged(env: Env) -> None:
     # Re-dropping the same names is still idempotent.
     (env.inbox / "one.txt").write_text(body, encoding="utf-8")
     assert env.run([DROPIN]).written == 0
+
+
+
+# ---------------------------------------------------------------- 3-layer self-collection defense
+
+
+def _internal_env(env: Env) -> Path:
+    runner = env.home / "internal-runner"
+    runner.mkdir(parents=True, exist_ok=True)
+    return runner
+
+
+def test_layer1_path_internal_runner_dir_and_session_cwd(env: Env) -> None:
+    from linkloom.v2.collect.common import INTERNAL_DREAM_SENTINEL  # noqa: F401
+
+    runner = _internal_env(env)
+    a = str(env.root_a)
+    # (a) a log file physically under the default internal runner dir is never read
+    _write(runner / "logs" / "dream.jsonl", [claude_line("p0", "dream log under runner", cwd=a)])
+    saved_claude_dir = env.claude_dir
+    env.claude_dir = runner / "logs"
+    report = env.run([CLAUDE])
+    assert report.skipped_internal_files == 1 and report.written == 0
+    env.claude_dir = saved_claude_dir
+
+    # (b) a session whose cwd is the internal runner dir (Dream CLI cwd) is excluded
+    _write(env.claude_file, [
+        claude_line("p1", "dream prompt run in runner cwd", cwd=str(runner / "work")),
+        claude_line("p2", "normal", cwd=a, sessionId="s-normal"),
+    ])  # fmt: skip
+    report = env.run([CLAUDE])
+    assert report.skipped_internal_by_layer == {"path": 1}
+    assert [e["content"] for e in env.sink.episodes] == ["normal"]
+
+    # (c) a sibling directory sharing the prefix string is NOT internal
+    sibling = env.claude_dir / "internal-runner"
+    _write(sibling / "s.jsonl", [claude_line("p3", "sibling dir name", cwd=a, sessionId="s-sib")])
+    report = env.run([CLAUDE])
+    assert report.skipped_internal_files == 0 and report.written == 1
+
+
+def test_layer1_path_is_normalised_across_dotdot_and_symlinks(env: Env, tmp_path: Path) -> None:
+    runner = _internal_env(env)
+    _write(env.claude_file, [
+        claude_line("d1", "dotdot cwd", cwd=str(env.home / "inbox" / ".." / "internal-runner" / "x")),
+    ])
+    assert env.run([CLAUDE]).skipped_internal_by_layer == {"path": 1}
+
+    link = tmp_path / "runner-link"
+    try:
+        link.symlink_to(runner, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not available")
+    _write(env.claude_file, [
+        claude_line("d1", "dotdot cwd", cwd=str(env.home / "inbox" / ".." / "internal-runner" / "x")),
+        claude_line("d2", "symlink cwd", cwd=str(link / "y"), sessionId="s-link"),
+    ])
+    report = env.run([CLAUDE])
+    assert report.written == 0 and report.skipped_internal_by_layer == {"path": 1}
+
+
+def test_layer1_configured_internal_runner_dir(env: Env) -> None:
+    a = str(env.root_a)
+    custom = env.tmp / "custom-internal"
+    env.internal_runner_dir = custom
+    _write(env.claude_file, [
+        claude_line("c1", "custom runner", cwd=str(custom)),
+        claude_line("c2", "normal", cwd=a, sessionId="s2"),
+    ])
+    report = env.run([CLAUDE])
+    assert report.skipped_internal_by_layer == {"path": 1}
+    assert [e["content"] for e in env.sink.episodes] == ["normal"]
+    # the default location is no longer internal once a custom dir is configured
+    default_runner = env.home / "internal-runner"
+    _write(default_runner / "d.jsonl", [claude_line("c3", "under default dir", cwd=a, sessionId="s3")])
+    saved = env.claude_dir
+    env.claude_dir = default_runner
+    report = env.run([CLAUDE])
+    env.claude_dir = saved
+    assert report.skipped_internal_files == 0 and report.written == 1
+    loaded = CollectConfig.from_dict({"home": str(env.home), "internal_runner_dir": str(custom)})
+    assert loaded.internal_runner_dir == custom
+    assert CollectConfig(home=env.home).internal_runner_dir == env.home / "internal-runner"
+
+
+def test_layer2_metadata_run_id_only(env: Env) -> None:
+    a = str(env.root_a)
+    _write(env.claude_file, [
+        claude_line("r1", "env run", cwd=a, run_id="run-live", sessionId="s1"),
+        claude_line("r2", "metadata key", cwd=a, sessionId="s2", LINKLOOM_V2_INTERNAL_RUN_ID="run-live"),
+        claude_line("r3", "flag", cwd=a, linkloom_internal=True, sessionId="s3"),
+        claude_line("r4", "unrelated run", cwd=a, run_id="run-other", sessionId="s4"),
+    ])
+    report = env.run([CLAUDE], env={"LINKLOOM_V2_INTERNAL_RUN_ID": "run-live"})
+    assert report.skipped_internal_by_layer == {"metadata": 3}
+    assert [e["content"] for e in env.sink.episodes] == ["unrelated run"]
+
+
+def test_layer3_content_sentinel_only_at_header(env: Env) -> None:
+    from linkloom.v2.collect.common import INTERNAL_DREAM_SENTINEL
+
+    assert INTERNAL_DREAM_SENTINEL == "[LINKLOOM_INTERNAL_DREAM_RUN]"
+    a = str(env.root_a)
+    _write(env.claude_file, [
+        claude_line("s1", INTERNAL_DREAM_SENTINEL + " consolidate project memory", cwd=a, sessionId="s1"),
+        claude_line("s2", "assistant reply in dream session", cwd=a, role="assistant", sessionId="s1"),
+        claude_line("s3", "\n  " + INTERNAL_DREAM_SENTINEL + " leading whitespace", cwd=a, sessionId="s3"),
+        claude_line("s4", "user quoting " + INTERNAL_DREAM_SENTINEL + " mid text", cwd=a, sessionId="s4"),
+        claude_line("s5", "normal", cwd=a, sessionId="s5"),
+    ])
+    report = env.run([CLAUDE])
+    assert report.skipped_internal_by_layer == {"sentinel": 2, "session": 1}
+    assert sorted(e["content"] for e in env.sink.episodes) == sorted(
+        ["user quoting " + INTERNAL_DREAM_SENTINEL + " mid text", "normal"]
+    )
+
+    # Codex: sentinel in the first user message excludes the whole session, across runs.
+    codex = env.put_codex()
+    lines = env.fixture_lines("codex_session.jsonl")
+    lines[2] = codex_msg(INTERNAL_DREAM_SENTINEL + " dream")
+    _write(codex, lines)
+    sink2 = MemorySink()
+    rep = env.run([CODEX], sink=sink2)
+    assert rep.written == 0 and rep.skipped_internal == 3
+    _append(codex, [codex_msg("later assistant output", role="assistant")])
+    assert env.run([CODEX], sink=sink2).written == 0
+
+
+def test_three_layers_together(env: Env) -> None:
+    from linkloom.v2.collect.common import INTERNAL_DREAM_SENTINEL
+
+    runner = env.claude_dir / "internal-runner"
+    runner.mkdir(parents=True)
+    a = str(env.root_a)
+    _write(runner / "dream.jsonl", [claude_line("x0", "file under runner", cwd=a)])
+    _write(env.claude_file, [
+        claude_line("t1", INTERNAL_DREAM_SENTINEL + " all layers", cwd=str(runner), run_id="run-x", sessionId="all"),
+        claude_line("t2", "path only", cwd=str(runner), sessionId="p"),
+        claude_line("t3", "metadata only", cwd=a, run_id="run-x", sessionId="m"),
+        claude_line("t4", INTERNAL_DREAM_SENTINEL + " sentinel only", cwd=a, sessionId="s"),
+        claude_line("t5", "ordinary", cwd=a, sessionId="o"),
+    ])
+    env.internal_runner_dir = runner
+    # the scanned tree contains the runner dir as a sub-directory
+    report = env.run([CLAUDE], env={"LINKLOOM_V2_INTERNAL_RUN_ID": "run-x"})
+    assert report.skipped_internal_files == 1
+    assert report.skipped_internal_by_layer == {"path": 2, "metadata": 1, "sentinel": 1}
+    assert [e["content"] for e in env.sink.episodes] == ["ordinary"]
+    assert env.run([CLAUDE]).written == 0
+
+
+def test_dropin_internal_sentinel_and_run_id_are_excluded(env: Env) -> None:
+    from linkloom.v2.collect.common import INTERNAL_DREAM_SENTINEL
+
+    env.inbox.mkdir(parents=True)
+    (env.inbox / "dream.txt").write_text(INTERNAL_DREAM_SENTINEL + "\ndream output", encoding="utf-8")
+    (env.inbox / "note.txt").write_text("ordinary drop-in note", encoding="utf-8")
+    report = env.run([DROPIN])
+    assert report.skipped_internal_by_layer == {"sentinel": 1}
+    assert [e["content"] for e in env.sink.episodes] == ["ordinary drop-in note"]

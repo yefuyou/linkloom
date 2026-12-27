@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass, field
 from pathlib import PurePath
 from typing import Any
@@ -22,11 +21,10 @@ ACTORS = ("user", "assistant", "tool", "unknown")
 
 INTERNAL_RUN_ID_ENV = "LINKLOOM_V2_INTERNAL_RUN_ID"
 
-# Marker an internal Dream CLI call embeds in its prompt (assumption, see docs of the module).
-_INTERNAL_MARKER = re.compile(
-    r"(?:linkloom-internal-run:|LINKLOOM_V2_INTERNAL_RUN_ID=)\s*([A-Za-z0-9_.-]+)"
-)
-_RUN_ID_KEYS = ("run_id", "linkloom_run_id", "linkloom_internal_run_id")
+# Layer 3 sentinel: internal Dream prompts start with this fixed marker (content header).
+INTERNAL_DREAM_SENTINEL = "[LINKLOOM_INTERNAL_DREAM_RUN]"
+INTERNAL_RUNNER_DIRNAME = "internal-runner"  # Layer 1 default: <home>/internal-runner
+_RUN_ID_KEYS = ("run_id", "linkloom_run_id", "linkloom_internal_run_id", INTERNAL_RUN_ID_ENV)
 
 
 @dataclass
@@ -71,9 +69,22 @@ def has_internal_flag(*objs: Any) -> bool:
     return False
 
 
-def marker_run_id(text: str) -> str | None:
-    match = _INTERNAL_MARKER.search(text)
-    return match.group(1) if match else None
+def has_internal_sentinel(text: str) -> bool:
+    """True when ``text`` starts (after leading whitespace / BOM) with the sentinel."""
+    return text.lstrip("\ufeff \t\r\n").startswith(INTERNAL_DREAM_SENTINEL)
+
+
+def canonical_path(path: str | os.PathLike[str]) -> str:
+    """Absolute, symlink-resolved, platform-normalised path (works for missing paths)."""
+    expanded = os.path.expanduser(os.fspath(path))
+    return os.path.normcase(os.path.realpath(expanded))
+
+
+def is_under(path: str | os.PathLike[str], root: str | os.PathLike[str]) -> bool:
+    """Component-wise prefix test on canonical paths (case-insensitive on Windows)."""
+    p = PurePath(canonical_path(path)).parts
+    r = PurePath(canonical_path(root)).parts
+    return len(p) >= len(r) and p[: len(r)] == r
 
 
 def path_parts(path: str | os.PathLike[str]) -> tuple[str, ...]:

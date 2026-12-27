@@ -9,7 +9,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .common import UNCLASSIFIED_PROJECT_ID, is_within, path_parts
+from .common import (
+    INTERNAL_RUNNER_DIRNAME,
+    UNCLASSIFIED_PROJECT_ID,
+    is_within,
+    path_parts,
+)
 
 HOME_ENV = "LINKLOOM_V2_HOME"
 CONFIG_FILENAME = "collect.json"
@@ -49,7 +54,8 @@ class CollectConfig:
     projects: list[AuthorizedProject] = field(default_factory=list)
     background_enabled: bool = False  # background collection is OFF by default
     internal_run_ids: frozenset[str] = frozenset()
-    internal_log_paths: tuple[Path, ...] = ()  # isolated Dream CLI log locations
+    internal_log_paths: tuple[Path, ...] = ()  # extra isolated Dream CLI log locations
+    internal_runner_dir: Path | None = None  # Layer 1 prefix; default: <home>/internal-runner
     offsets_path: Path | None = None  # default: <home>/collect_offsets.json
 
     def __post_init__(self) -> None:
@@ -64,6 +70,14 @@ class CollectConfig:
         self.offsets_path = Path(self.offsets_path)
         self.internal_log_paths = tuple(Path(p) for p in self.internal_log_paths)
         self.internal_run_ids = frozenset(self.internal_run_ids)
+        if self.internal_runner_dir is None:
+            self.internal_runner_dir = self.home / INTERNAL_RUNNER_DIRNAME
+        self.internal_runner_dir = Path(os.path.expanduser(str(self.internal_runner_dir)))
+
+    @property
+    def internal_roots(self) -> tuple[Path, ...]:
+        """Layer 1 path prefixes: the dedicated internal runner dir plus extra isolated paths."""
+        return (self.internal_runner_dir, *self.internal_log_paths)  # type: ignore[misc]
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> CollectConfig:
@@ -76,6 +90,8 @@ class CollectConfig:
         kwargs["internal_log_paths"] = tuple(
             Path(os.path.expanduser(str(p))) for p in data.get("internal_log_paths", ())
         )
+        if data.get("internal_runner_dir"):
+            kwargs["internal_runner_dir"] = Path(os.path.expanduser(str(data["internal_runner_dir"])))
         kwargs["projects"] = [
             AuthorizedProject(
                 project_id=str(p["project_id"]),

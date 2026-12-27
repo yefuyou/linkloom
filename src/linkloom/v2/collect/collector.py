@@ -22,8 +22,9 @@ from .common import (
     SOURCE_CODEX,
     SOURCE_DROPIN,
     ParsedRecord,
+    has_internal_sentinel,
+    is_under,
     is_within,
-    marker_run_id,
 )
 from .config import CollectConfig, ProjectResolver
 from .dropin import DROPIN_SUFFIXES, read_dropin
@@ -51,7 +52,8 @@ class CollectReport:
     skipped_system: int = 0  # empty / metadata-only lines
     malformed: int = 0
     skipped_internal: int = 0  # records from LinkLoom's own Dream CLI runs
-    skipped_internal_files: int = 0  # files under an isolated internal log path
+    skipped_internal_files: int = 0  # files under an isolated internal log path (Layer 1)
+    skipped_internal_by_layer: dict[str, int] = field(default_factory=dict)
     skipped_unauthorized: int = 0  # unauthorized / paused / revoked / excluded projects
     unclassified: int = 0  # records written to the unclassified project
     resets: int = 0  # files restarted from byte 0 (truncation / rotation)
@@ -86,20 +88,38 @@ class _Collector:
         self.report = CollectReport()
 
     # ---- shared record pipeline -------------------------------------------------
-    def _is_internal(self, rec: ParsedRecord, ctx: dict[str, Any], session_id: str) -> bool:
-        ids = {rec.run_id, ctx.get("run_id")} - {None}
-        marker = marker_run_id(rec.text)
-        internal = (
+    def _internal_layer(
+        self, rec: ParsedRecord, ctx: dict[str, Any], session_id: str, source_path: Path
+    ) -> str | None:
+        """Three-layer deterministic self-collection defense.
+
+        Layer 1 (path): the log file, or the session cwd, lies under the internal runner dir.
+        Layer 2 (metadata): run_id / internal flags match a registered internal run.
+        Layer 3 (content): the record text starts with INTERNAL_DREAM_SENTINEL.
+        A session recognised by any layer stays excluded on later incremental runs.
+        Returns the matching layer name, or None for ordinary records.
+        """
+        roots = self.config.internal_roots
+        cwd = rec.cwd or ctx.get("cwd")
+        if any(is_under(source_path, r) for r in roots) or (
+            isinstance(cwd, str) and os.path.isabs(cwd) and any(is_under(cwd, r) for r in roots)
+        ):
+            layer = "path"
+        elif (
             rec.internal
-            or bool(ctx.get("internal"))
-            or bool(ids & self.internal_ids)
-            or marker is not None
-            or session_id in self.offsets.internal_sessions
-        )
-        if internal:
-            ctx["internal"] = True
-            self.offsets.internal_sessions.add(session_id)
-        return internal
+            or bool(({rec.run_id, ctx.get("run_id")} - {None}) & self.internal_ids)
+        ):
+            layer = "metadata"
+        elif has_internal_sentinel(rec.text):
+            layer = "sentinel"
+        elif bool(ctx.get("internal")):
+            layer = "metadata"  # internal flag seen on an earlier metadata line of this session
+        elif session_id in self.offsets.internal_sessions:
+            layer = "session"
+        else:
+            return None
+        self.offsets.internal_sessions.add(session_id)
+        return layer
 
     def _emit(
         self,
@@ -118,8 +138,10 @@ class _Collector:
     ) -> None:
         rep = self.report
         session_id = rec.session_id or ctx.get("session_id") or default_session
-        if self._is_internal(rec, ctx, session_id):
+        layer = self._internal_layer(rec, ctx, session_id, source_path)
+        if layer is not None:
             rep.skipped_internal += 1
+            rep.skipped_internal_by_layer[layer] = rep.skipped_internal_by_layer.get(layer, 0) + 1
             return
         if project_id is not None:
             res = self.resolver.resolve_id(project_id)
@@ -175,7 +197,7 @@ class _Collector:
         for path in sorted(root.rglob("*.jsonl")):
             if not path.is_file():
                 continue
-            if any(is_within(path, p) for p in self.config.internal_log_paths):
+            if any(is_under(path, p) for p in self.config.internal_roots):
                 self.report.skipped_internal_files += 1
                 continue
             try:

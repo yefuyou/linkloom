@@ -44,6 +44,7 @@ def parse_line(obj: dict[str, Any], ctx: dict[str, Any]) -> ParsedRecord | None:
         if ctx.get("session_id") not in (None, session_id):
             ctx.pop("run_id", None)  # run / internal markers belong to one session
             ctx.pop("internal", None)
+            ctx.pop("cwd", None)
         ctx["session_id"] = session_id
     cwd = obj.get("cwd")
     if isinstance(cwd, str) and cwd:
