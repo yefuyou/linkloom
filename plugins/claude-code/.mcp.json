@@ -1,0 +1,7 @@
+{
+  "linkloom": {
+    "type": "stdio",
+    "command": "${LINKLOOM_PYTHON}",
+    "args": ["-m", "linkloom.v2.mcp.server", "--db", "${LINKLOOM_V2_DB}", "--project", "${LINKLOOM_PROJECT_ID}"]
+  }
+}
