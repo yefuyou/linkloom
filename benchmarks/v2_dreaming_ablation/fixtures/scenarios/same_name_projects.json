@@ -1,0 +1,134 @@
+{
+  "scenario_id": "same_name_projects",
+  "description": "不同项目的同名决策：缓存方案",
+  "projects": [
+    "web",
+    "batch"
+  ],
+  "episodes": [
+    {
+      "project": "web",
+      "episode_id": "web-s1-1",
+      "session_id": "web-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-03T09:00:00+08:00",
+      "content": "web 服务的缓存方案用 Redis。"
+    },
+    {
+      "project": "batch",
+      "episode_id": "batch-s1-1",
+      "session_id": "batch-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-03T09:05:00+08:00",
+      "content": "batch 任务的缓存方案也用 Redis。"
+    },
+    {
+      "project": "web",
+      "episode_id": "web-s2-1",
+      "session_id": "web-s2",
+      "actor": "user",
+      "occurred_at": "2026-05-15T09:00:00+08:00",
+      "content": "web 服务缓存改为进程内 LRU，不再依赖 Redis。"
+    },
+    {
+      "project": "web",
+      "episode_id": "web-s2-2",
+      "session_id": "web-s2",
+      "actor": "assistant",
+      "occurred_at": "2026-05-15T09:05:00+08:00",
+      "content": "建议 web 也换回 Redis 集群。"
+    }
+  ],
+  "dreams": [
+    {
+      "project": "web",
+      "consume": [
+        "web-s1-1"
+      ],
+      "response": {
+        "candidates": [
+          {
+            "text": "web 缓存方案使用 Redis",
+            "kind": "code_decision",
+            "epistemic_status": "confirmed_decision",
+            "subject": "缓存方案",
+            "predicate": "使用",
+            "object": "Redis",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "web-s1-1"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          }
+        ],
+        "conflicts": []
+      }
+    },
+    {
+      "project": "batch",
+      "consume": [
+        "batch-s1-1"
+      ],
+      "response": {
+        "candidates": [
+          {
+            "text": "batch 缓存方案使用 Redis",
+            "kind": "code_decision",
+            "epistemic_status": "confirmed_decision",
+            "subject": "缓存方案",
+            "predicate": "使用",
+            "object": "Redis",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "batch-s1-1"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          }
+        ],
+        "conflicts": []
+      }
+    },
+    {
+      "project": "web",
+      "consume": [
+        "web-s2-1",
+        "web-s2-2"
+      ],
+      "response": {
+        "candidates": [
+          {
+            "text": "web 缓存方案改为进程内 LRU",
+            "kind": "code_decision",
+            "epistemic_status": "confirmed_decision",
+            "subject": "缓存方案",
+            "predicate": "使用",
+            "object": "进程内 LRU",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "web-s2-1"
+            ],
+            "classification": "SUPERSEDE",
+            "discard_reason": null
+          },
+          {
+            "text": "建议 web 换回 Redis 集群",
+            "kind": "idea",
+            "epistemic_status": "idea",
+            "subject": "缓存方案",
+            "predicate": "使用",
+            "object": "Redis 集群",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "web-s2-2"
+            ],
+            "classification": "SUPERSEDE",
+            "discard_reason": null
+          }
+        ],
+        "conflicts": []
+      }
+    }
+  ]
+}

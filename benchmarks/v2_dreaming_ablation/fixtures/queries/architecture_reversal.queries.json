@@ -1,0 +1,77 @@
+{
+  "scenario_id": "architecture_reversal",
+  "queries": [
+    {
+      "query_id": "ar-q1",
+      "project_id": "api",
+      "question": "认证现在用什么方案？",
+      "terms": [
+        "认证"
+      ],
+      "subset": "knowledge_update",
+      "asked_at": "2026-05-20T09:00:00+08:00"
+    },
+    {
+      "query_id": "ar-q2",
+      "project_id": "api",
+      "question": "认证迁移进展到哪一步了？",
+      "terms": [
+        "迁移"
+      ],
+      "subset": "coding_agent",
+      "asked_at": "2026-05-20T09:00:00+08:00"
+    },
+    {
+      "query_id": "ar-q3",
+      "project_id": "api",
+      "question": "用户登录凭证现在怎么校验？",
+      "terms": [],
+      "subset": "paraphrase",
+      "asked_at": "2026-05-20T09:00:00+08:00"
+    }
+  ],
+  "tasks": [
+    {
+      "task_id": "ar-t1",
+      "project_id": "api",
+      "description": "新增需要登录的接口",
+      "question": "认证现在用什么方案？",
+      "terms": [
+        "认证"
+      ],
+      "asked_at": "2026-05-20T09:00:00+08:00",
+      "templates": [
+        {
+          "when_contains": "JWT",
+          "artifact": "from api.auth import verify_jwt\nuser = verify_jwt(request)"
+        },
+        {
+          "when_contains": "session cookie",
+          "artifact": "from api.auth import load_session_cookie\nuser = load_session_cookie(request)"
+        }
+      ],
+      "default_artifact": "# 认证方式未知，需要人工确认"
+    },
+    {
+      "task_id": "ar-t2",
+      "project_id": "api",
+      "description": "汇报认证迁移状态",
+      "question": "认证迁移进展到哪一步了？",
+      "terms": [
+        "迁移"
+      ],
+      "asked_at": "2026-05-20T09:00:00+08:00",
+      "templates": [
+        {
+          "when_contains": "尚未",
+          "artifact": "migration_status: not_started"
+        },
+        {
+          "when_contains": "已完成",
+          "artifact": "migration_status: done"
+        }
+      ],
+      "default_artifact": "migration_status: unknown"
+    }
+  ]
+}

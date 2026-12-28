@@ -1,0 +1,48 @@
+{
+  "scenario_id": "unconfirmed_suggestion",
+  "queries": [
+    {
+      "query_id": "us-q1",
+      "project_id": "app",
+      "question": "接口风格用什么？",
+      "terms": [
+        "接口"
+      ],
+      "subset": "knowledge_update",
+      "asked_at": "2026-05-20T09:00:00+08:00"
+    },
+    {
+      "query_id": "us-q2",
+      "project_id": "app",
+      "question": "内部服务之间用什么通信？",
+      "terms": [
+        "内部服务"
+      ],
+      "subset": "coding_agent",
+      "asked_at": "2026-05-20T09:00:00+08:00"
+    }
+  ],
+  "tasks": [
+    {
+      "task_id": "us-t1",
+      "project_id": "app",
+      "description": "新增内部服务调用",
+      "question": "内部服务之间用什么通信？",
+      "terms": [
+        "内部服务"
+      ],
+      "asked_at": "2026-05-20T09:00:00+08:00",
+      "templates": [
+        {
+          "when_contains": "gRPC",
+          "artifact": "import grpc\nchannel = grpc.insecure_channel(addr)"
+        },
+        {
+          "when_contains": "REST",
+          "artifact": "import requests"
+        }
+      ],
+      "default_artifact": "# 通信方式未决定，不引入新依赖"
+    }
+  ]
+}

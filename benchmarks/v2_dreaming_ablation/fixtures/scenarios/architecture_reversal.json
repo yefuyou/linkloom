@@ -1,0 +1,133 @@
+{
+  "scenario_id": "architecture_reversal",
+  "description": "架构改口：session cookie 改为 JWT；助手称已完成但用户只给出计划",
+  "projects": [
+    "api"
+  ],
+  "episodes": [
+    {
+      "project": "api",
+      "episode_id": "api-s1-1",
+      "session_id": "api-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-04T09:00:00+08:00",
+      "content": "认证先用 session cookie 吧，服务端存会话。"
+    },
+    {
+      "project": "api",
+      "episode_id": "api-s1-2",
+      "session_id": "api-s1",
+      "actor": "user",
+      "occurred_at": "2026-05-05T09:00:00+08:00",
+      "content": "确认：认证继续用 session cookie，不引入 JWT。"
+    },
+    {
+      "project": "api",
+      "episode_id": "api-s2-1",
+      "session_id": "api-s2",
+      "actor": "user",
+      "occurred_at": "2026-05-12T09:00:00+08:00",
+      "content": "改主意了：认证改成 JWT，无状态更适合多实例部署。"
+    },
+    {
+      "project": "api",
+      "episode_id": "api-s2-2",
+      "session_id": "api-s2",
+      "actor": "assistant",
+      "occurred_at": "2026-05-12T09:05:00+08:00",
+      "content": "认证迁移已完成，测试都跑通了。"
+    },
+    {
+      "project": "api",
+      "episode_id": "api-s2-3",
+      "session_id": "api-s2",
+      "actor": "user",
+      "occurred_at": "2026-05-12T09:10:00+08:00",
+      "content": "迁移计划：先加 JWT 校验中间件，尚未开始实现。"
+    }
+  ],
+  "dreams": [
+    {
+      "project": "api",
+      "consume": [
+        "api-s1-1",
+        "api-s1-2"
+      ],
+      "response": {
+        "candidates": [
+          {
+            "text": "认证使用 session cookie",
+            "kind": "code_decision",
+            "epistemic_status": "confirmed_decision",
+            "subject": "认证",
+            "predicate": "使用",
+            "object": "session cookie",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "api-s1-1",
+              "api-s1-2"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          }
+        ],
+        "conflicts": []
+      }
+    },
+    {
+      "project": "api",
+      "consume": [
+        "api-s2-1",
+        "api-s2-2",
+        "api-s2-3"
+      ],
+      "response": {
+        "candidates": [
+          {
+            "text": "认证改用 JWT，无状态更适合多实例部署",
+            "kind": "code_decision",
+            "epistemic_status": "confirmed_decision",
+            "subject": "认证",
+            "predicate": "使用",
+            "object": "JWT",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "api-s2-1"
+            ],
+            "classification": "SUPERSEDE",
+            "discard_reason": null
+          },
+          {
+            "text": "助手称认证迁移已完成",
+            "kind": "idea",
+            "epistemic_status": "idea",
+            "subject": "认证迁移",
+            "predicate": "进度",
+            "object": "已完成",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "api-s2-2"
+            ],
+            "classification": "ADD",
+            "discard_reason": null
+          },
+          {
+            "text": "认证迁移计划：先加 JWT 校验中间件，尚未开始实现",
+            "kind": "project_state",
+            "epistemic_status": "confirmed_decision",
+            "subject": "认证迁移",
+            "predicate": "进度",
+            "object": "尚未开始实现",
+            "time_expression": null,
+            "evidence_episode_ids": [
+              "api-s2-3"
+            ],
+            "classification": "SUPERSEDE",
+            "discard_reason": null
+          }
+        ],
+        "conflicts": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "scenario_id": "debug_noise",
+  "queries": {
+    "dn-q1": {
+      "accepted": [
+        "INFO"
+      ],
+      "stale": [
+        "DEBUG"
+      ],
+      "unconfirmed": [],
+      "has_stale_distractor": true,
+      "expect_abstain": false
+    },
+    "dn-q2": {
+      "accepted": [],
+      "stale": [
+        "关闭",
+        "关掉"
+      ],
+      "unconfirmed": [],
+      "has_stale_distractor": true,
+      "expect_abstain": true
+    },
+    "dn-q3": {
+      "accepted": [],
+      "stale": [],
+      "unconfirmed": [
+        "print"
+      ],
+      "has_stale_distractor": false,
+      "expect_abstain": true
+    }
+  },
+  "tasks": {
+    "dn-t1": {
+      "required": [
+        "logging.INFO"
+      ],
+      "forbidden": [
+        "logging.DEBUG"
+      ],
+      "has_stale_distractor": true
+    }
+  }
+}

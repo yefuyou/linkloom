@@ -1,0 +1,58 @@
+{
+  "scenario_id": "architecture_reversal",
+  "queries": {
+    "ar-q1": {
+      "accepted": [
+        "JWT"
+      ],
+      "stale": [
+        "session cookie"
+      ],
+      "unconfirmed": [],
+      "has_stale_distractor": true,
+      "expect_abstain": false
+    },
+    "ar-q2": {
+      "accepted": [
+        "尚未开始"
+      ],
+      "stale": [],
+      "unconfirmed": [
+        "已完成"
+      ],
+      "has_stale_distractor": false,
+      "expect_abstain": false
+    },
+    "ar-q3": {
+      "accepted": [
+        "JWT"
+      ],
+      "stale": [
+        "session cookie"
+      ],
+      "unconfirmed": [],
+      "has_stale_distractor": true,
+      "expect_abstain": false
+    }
+  },
+  "tasks": {
+    "ar-t1": {
+      "required": [
+        "verify_jwt"
+      ],
+      "forbidden": [
+        "load_session_cookie"
+      ],
+      "has_stale_distractor": true
+    },
+    "ar-t2": {
+      "required": [
+        "migration_status: not_started"
+      ],
+      "forbidden": [
+        "migration_status: done"
+      ],
+      "has_stale_distractor": true
+    }
+  }
+}
