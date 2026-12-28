@@ -165,8 +165,10 @@ def test_errors_share_base() -> None:
 def test_prompt_via_stdin_not_argv(tmp_path: Path) -> None:
     rec = tmp_path / "rec.json"
     make("claude", record=rec).run("SECRET-PROMPT-ΩΩ", json_schema=SCHEMA)
-    data = json.loads(rec.read_text())
+    data = json.loads(rec.read_text(encoding="utf-8"))
     assert data["stdin"] == "SECRET-PROMPT-ΩΩ"
+    assert data["env"].get("PYTHONUTF8") == "1"
+    assert data["env"].get("PYTHONIOENCODING") == "utf-8"
     assert all("SECRET-PROMPT" not in a for a in data["argv"])
 
 

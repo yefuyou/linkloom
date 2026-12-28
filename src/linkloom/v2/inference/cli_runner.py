@@ -34,6 +34,8 @@ _ENV_ALLOW = frozenset(
         "CLAUDE_CONFIG_DIR", "CODEX_HOME",
         # Internal Dream run marker so collectors can skip LinkLoom's own CLI sessions.
         "LINKLOOM_V2_INTERNAL_RUN_ID",
+        # UTF-8 stdio settings so child Python CLIs match our UTF-8 pipes on Windows.
+        "PYTHONUTF8", "PYTHONIOENCODING",
         # Windows basics needed to start processes (no secrets).
         "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP",
         "USERPROFILE", "APPDATA", "LOCALAPPDATA",
@@ -217,6 +219,9 @@ class CliRunner:
     ) -> tuple[str, str, int]:
         extra = {k: v for k, v in self._extra_env.items() if _allowed_name(k, allow_test_prefix=True)}
         env = sanitized_env(self._env) | extra
+        # CliRunner always writes/reads UTF-8 on stdio pipes; ensure Python CLIs on Windows use UTF-8 too.
+        env.setdefault("PYTHONUTF8", "1")
+        env.setdefault("PYTHONIOENCODING", "utf-8")
         popen_kwargs: dict = (
             {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if _IS_WINDOWS else {"start_new_session": True}
         )
