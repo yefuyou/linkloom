@@ -16,8 +16,11 @@ import mimetypes
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+from ..web.api import ProductAPI
+from ..web.imports import multipart
 from .api import DashboardAPI
 
 LOOPBACK_HOST = "127.0.0.1"
@@ -71,12 +74,15 @@ class DashboardServer(ThreadingHTTPServer):
         port: int,
         api: DashboardAPI,
         default_project: str | None = None,
+        product_api: ProductAPI | None = None,
     ):
         if host != LOOPBACK_HOST:
             raise ValueError(f"dashboard only binds to {LOOPBACK_HOST}, got {host!r}")
         if not isinstance(port, int) or not 0 <= port <= 65535:
             raise ValueError(f"invalid port: {port!r}")
         self.api = api
+        self.product_api = product_api
+        self.product_lock = Lock()
         self.default_project = default_project
         super().__init__((host, port), _Handler)
 
@@ -105,7 +111,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_PUT(self) -> None:
         self._serve(self._unsupported)
 
-    do_PATCH = do_DELETE = do_PUT
+    do_DELETE = do_PUT
+    do_PATCH = do_POST
 
     def _serve(self, action) -> None:
         try:
@@ -158,24 +165,34 @@ class _Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if not url.path.startswith("/api/"):
             raise _Rejected(HTTPStatus.METHOD_NOT_ALLOWED, "不支持的请求方法")
+        if self.command == "PATCH" and not url.path.startswith("/api/v2/"):
+            self._unsupported()
+        upload = self.command == "POST" and url.path in (
+            "/api/v2/import/preview",
+            "/api/v2/import/commit",
+        )
         media = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
-        if media != "application/json":
+        form = upload and media == "multipart/form-data"
+        if not form and media != "application/json":
             raise _Rejected(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "需要 Content-Type: application/json"
             )
-        self._api("POST", url, self._read_body())
+        self._api(self.command, url, self._read_body(upload, form))
 
-    def _read_body(self) -> dict:
+    def _read_body(self, upload, form) -> dict:
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             raise _Rejected(HTTPStatus.BAD_REQUEST, "Content-Length 无效") from None
-        if length < 0 or length > MAX_BODY_BYTES:
+        if length < 0 or length > (64 * 1024 * 1024 if upload else MAX_BODY_BYTES):
             raise _Rejected(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "请求体过大")
         if length == 0:
             return {}
         try:
-            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            raw = self.rfile.read(length)
+            if form:
+                return multipart(self.headers["Content-Type"], raw)
+            body = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
             raise _Rejected(HTTPStatus.BAD_REQUEST, "请求体不是有效的 JSON") from None
         if not isinstance(body, dict):
@@ -185,7 +202,13 @@ class _Handler(BaseHTTPRequestHandler):
     def _api(self, method: str, url, body: dict | None) -> None:
         path = "/".join(unquote(part) for part in url.path.split("/"))
         query = dict(parse_qsl(url.query, keep_blank_values=True))
-        status, payload = self.server.api.handle(method, path, query, body)
+        api = self.server.api
+        if path.startswith("/api/v2/"):
+            with self.server.product_lock:
+                if self.server.product_api is None:
+                    self.server.product_api = ProductAPI(api.db_path)
+                api = self.server.product_api
+        status, payload = api.handle(method, path, query, body)
         if path == "/api/projects" and status == 200:
             payload = {**payload, "default_project": self.server.default_project}
         self._json(HTTPStatus(status), payload)
@@ -207,6 +230,8 @@ class _Handler(BaseHTTPRequestHandler):
     # -- output
 
     def _json(self, status: HTTPStatus, payload: dict) -> None:
+        if status >= 400 and self.path.startswith("/api/v2/"):
+            payload.setdefault("code", status.name.lower())
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self._send(status, "application/json; charset=utf-8", body, cache="no-store")
 
@@ -230,6 +255,7 @@ def make_server(
     host: str = LOOPBACK_HOST,
     port: int = 8765,
     default_project: str | None = None,
+    product_api: ProductAPI | None = None,
 ) -> DashboardServer:
     """Create the server (not yet serving). Raises ValueError for a non-loopback host."""
-    return DashboardServer(host, port, api, default_project)
+    return DashboardServer(host, port, api, default_project, product_api)
