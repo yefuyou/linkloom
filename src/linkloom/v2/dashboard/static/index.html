@@ -1,28 +1,42 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="almanac">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>LinkLoom · 记忆演变</title>
+  <meta name="color-scheme" content="light dark">
+  <title>DreamTapir 食梦貘</title>
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/dt.css">
+  <link rel="stylesheet" href="/assets/dreamtapir/assets.css">
   <script src="/app.js" defer></script>
+  <script src="/dt.js" defer></script>
 </head>
-<body>
+<body class="dt">
   <a class="skip" href="#main">跳到主要内容</a>
-  <header class="masthead">
-    <div class="brand">
-      <span class="wordmark">LinkLoom</span>
-      <span class="tagline">个人认知与工程决策的演变记录</span>
+  <header class="dt-header">
+    <div class="dt-brand">
+      <span class="dt-mascot-mark" aria-hidden="true"></span>
+      <div>
+        <span class="dt-wordmark">DreamTapir 食梦貘</span>
+        <span class="dt-tagline">替你吃掉零散的念头，慢慢连成一片星图</span>
+      </div>
     </div>
-    <div class="project-picker">
-      <label for="project-select" class="label">项目</label>
-      <select id="project-select" aria-label="选择项目"></select>
+    <div class="dt-header-tools">
+      <div class="dt-picker">
+        <label for="dt-project" class="dt-label">范围</label>
+        <select id="dt-project" aria-label="选择项目"></select>
+      </div>
+      <div class="dt-picker">
+        <label for="dt-theme" class="dt-label">外观</label>
+        <select id="dt-theme" aria-label="选择外观"></select>
+      </div>
     </div>
   </header>
-  <nav class="tabs" id="tabs" aria-label="视图"></nav>
-  <main id="main" tabindex="-1"><p class="muted">正在载入…</p></main>
+  <div class="dt-modebar" id="dt-modebar" role="region" aria-label="当前使用的空间"></div>
+  <nav class="dt-nav" id="dt-nav" aria-label="主要导航"></nav>
+  <main id="main" tabindex="-1"><p class="dt-muted">正在载入…</p></main>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <footer class="colophon">仅本机访问 · 数据来自你的本地记忆库 · 不含示例数据</footer>
+  <footer class="colophon">仅本机访问 · 内容全部来自你自己的记忆库</footer>
 </body>
 </html>

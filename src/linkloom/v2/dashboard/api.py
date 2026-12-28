@@ -30,9 +30,12 @@ from typing import Any
 
 from ..dreaming import versions
 from ..dreaming.decay import L0BudgetError, TokenCounter, default_counter
+from ..graph import api as graph_api
+from ..graph import sample as graph_sample
+from ..graph import store as graph_store
 from ..models import Episode, Node, Snapshot
 from ..schema import L0_PINNED_TOKEN_CAP, L0_TOKEN_BUDGET, UNCLASSIFIED_PROJECT_ID
-from ..store import connect, get_head_snapshot, purge_project
+from ..store import connect, get_head_snapshot, init_db, purge_project
 from ..store import search_l1 as store_search
 
 log = logging.getLogger(__name__)
@@ -615,11 +618,16 @@ class DashboardAPI:
         *,
         backend: str = "auto",
         counter: TokenCounter | None = None,
+        _sample_of: str | None = None,
     ) -> None:
         resolved = Path(
             db_path or os.getenv("LINKLOOM_V2_DB") or "~/.linkloom/v2/memory.db"
         ).expanduser()
         self.db_path = str(resolved)
+        # Sample mode is a second, independent API on a sibling database file.
+        self._sample_of = _sample_of
+        self._sample_api: DashboardAPI | None = None
+        self._sample_lock = threading.Lock()
         self.settings_path = Path(self.db_path + ".dashboard-settings.json")
         self.retrieval = _RetrievalBackend(backend)
         self.counter = counter
@@ -640,6 +648,7 @@ class DashboardAPI:
             ("POST", "/api/projects/{pid}/snapshots/{sid}/rollback", self._rollback),
             ("POST", "/api/projects/{pid}/settings", self._post_settings),
             ("POST", "/api/projects/{pid}/purge", self._purge),
+            *graph_api.ROUTES,
         ):
             pattern = re.compile(
                 "^" + re.sub(r"\{(\w+)\}", r"(?P<\1>[^/]+)", template) + "$"
@@ -655,7 +664,18 @@ class DashboardAPI:
         query: Query | None = None,
         body: Body | None = None,
     ) -> tuple[int, dict[str, Any]]:
-        """Run one request. Never raises; failures become ``{"error": message}``."""
+        """Run one request. Never raises; failures become ``{"error": message}``.
+
+        ``query["mode"] == "sample"`` serves the request from the separate sample
+        database; the personal database is not opened at all.
+        """
+        mode = (query or {}).get("mode", graph_sample.MODE_PERSONAL)
+        if mode == graph_sample.MODE_SAMPLE and self._sample_of is None:
+            rest = {k: v for k, v in (query or {}).items() if k != "mode"}
+            return self._sample().handle(method, path, rest, body)
+        if mode not in ("", graph_sample.MODE_PERSONAL, graph_sample.MODE_SAMPLE):
+            return 400, {"error": "mode 必须是 personal 或 sample"}
+        query = {k: v for k, v in (query or {}).items() if k != "mode"}
         allowed = False
         for route_method, pattern, handler in self._routes:
             match = pattern.match(path)
@@ -666,6 +686,10 @@ class DashboardAPI:
                 continue
             try:
                 with closing(connect(self.db_path)) as conn:
+                    if not conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE name='projects'"
+                    ).fetchone():
+                        init_db(conn)  # first use of a brand new file
                     return 200, handler(
                         conn, query or {}, body or {}, **match.groupdict()
                     )
@@ -686,6 +710,17 @@ class DashboardAPI:
         if allowed:
             return 405, {"error": "不支持的请求方法"}
         return 404, {"error": "未找到"}
+
+    def _sample(self) -> "DashboardAPI":
+        with self._sample_lock:
+            if self._sample_api is None:
+                self._sample_api = DashboardAPI(
+                    graph_sample.sample_db_path(self.db_path),
+                    backend=self.retrieval.preference,
+                    counter=self.counter,
+                    _sample_of=self.db_path,
+                )
+            return self._sample_api
 
     # -- project access
 
@@ -1119,6 +1154,7 @@ class DashboardAPI:
         self._project(conn, pid, memory=False)
         self._require(body.get("confirm") == pid, "确认令牌必须等于项目 ID")
         purge_project(conn, pid)
+        graph_store.purge_project_data(conn, pid)
         with self._settings_lock:
             egress = self._read_egress()
             if egress.pop(pid, None) is not None:

@@ -1,0 +1,10 @@
+/* DreamTapir 视觉素材挂载点。素材来自 /workspace/dreamtapir-design/assets，原样复制到 ../ 下。
+ * 所有文字与星图节点都由代码绘制，图片里没有文字。
+ * 想临时换掉某张图，改这里的 url 即可；删掉某行，界面会退回代码绘制的占位，不会出现破图图标。 */
+:root {
+  --dt-mascot-image: url("/assets/tapir-mascot-transparent.png");
+  --dt-empty-image: url("/assets/empty-state.png");
+  --dt-frame-1: url("/assets/dreaming-motion/frame-1-gather.png");
+  --dt-frame-2: url("/assets/dreaming-motion/frame-2-weave.png");
+  --dt-organizing-image: url("/assets/dreaming-motion/frame-2-weave.png");
+}

@@ -363,7 +363,7 @@
   function show(node) { mainEl.replaceChildren(node); }
   function showError(err) {
     const children = [h("p", { class: "error-text", text: err.message })];
-    if (err.status === 403) children.push(h("p", {}, h("a", { text: "前往设置重新授权", attrs: { href: "#settings" } })));
+    if (err.status === 403) children.push(h("p", {}, h("a", { text: "前往设置重新授权", attrs: { href: "#admin/settings" } })));
     show(h("section", { class: "notice" }, children));
   }
 
@@ -512,9 +512,12 @@
     }
   }
 
+  let tabsEl = null;
+  let selectEl = null;
+
   function renderTabs() {
-    document.getElementById("tabs").replaceChildren(...VIEWS.map(([id, label]) =>
-      h("a", { class: "tab", text: label, attrs: { href: `#${id}`, "aria-current": state.view === id ? "page" : null } })));
+    tabsEl.replaceChildren(...VIEWS.map(([id, label]) =>
+      h("a", { class: "tab", text: label, attrs: { href: `#admin/${id}`, "aria-current": state.view === id ? "page" : null } })));
   }
 
   async function loadProjects() {
@@ -524,32 +527,30 @@
     const remembered = sessionStorage.getItem("linkloom.project");
     const ids = state.projects.map((p) => p.project_id);
     state.pid = [state.pid, data.default_project, remembered, ids[0]].find((id) => id && ids.includes(id)) || null;
-    const select = document.getElementById("project-select");
-    select.replaceChildren(...state.projects.map((p) => h("option", { text: `${p.name || p.project_id}${p.authorized ? "" : "（已撤销采集）"}`, attrs: { value: p.project_id, selected: p.project_id === state.pid } })));
-    select.disabled = !state.projects.length;
+    selectEl.replaceChildren(...state.projects.map((p) => h("option", { text: `${p.name || p.project_id}${p.authorized ? "" : "（已撤销采集）"}`, attrs: { value: p.project_id, selected: p.project_id === state.pid } })));
+    selectEl.disabled = !state.projects.length;
     await render();
   }
 
-  function routeFromHash() {
-    const id = location.hash.replace(/^#/, "");
-    state.view = VIEWS.some(([v]) => v === id) ? id : "home";
-  }
-
-  function start() {
-    mainEl = document.getElementById("main");
-    routeFromHash();
-    document.getElementById("project-select").addEventListener("change", (event) => {
+  /** Mount the engineering views (工作台, 时间线, 快照 Diff, L0, 设置) into `root`. */
+  function mountAdmin(root, opts) {
+    const wanted = opts && opts.view;
+    state.view = VIEWS.some(([v]) => v === wanted) ? wanted : "home";
+    selectEl = h("select", { attrs: { id: "project-select", "aria-label": "选择项目" } });
+    selectEl.addEventListener("change", (event) => {
       state.pid = event.target.value;
       try { sessionStorage.setItem("linkloom.project", state.pid); } catch (err) { /* private mode */ }
       render();
     });
-    window.addEventListener("hashchange", () => { routeFromHash(); render(); });
-    loadProjects().catch((err) => show(h("section", { class: "notice" }, h("p", { class: "error-text", text: err.message }))));
+    tabsEl = h("nav", { class: "tabs", attrs: { id: "tabs", "aria-label": "高级管理视图" } });
+    mainEl = h("div", { class: "admin-main", attrs: { id: "admin-main" } }, h("p", { class: "muted", text: "正在载入…" }));
+    root.replaceChildren(
+      h("p", { class: "note", text: "这里保留了面向开发者的完整视图，日常使用不需要进来。" }),
+      h("div", { class: "project-picker" }, h("label", { class: "label", text: "项目", attrs: { for: "project-select" } }), selectEl),
+      tabsEl, mainEl);
+    return loadProjects().catch((err) => show(h("section", { class: "notice" }, h("p", { class: "error-text", text: err.message }))));
   }
 
-  const exported = { h, renderHandoff, renderTimelineEntry, renderEvidence, renderChange, renderL0, renderDreamStatus, confirmDialog };
+  const exported = { h, renderHandoff, renderTimelineEntry, renderEvidence, renderChange, renderL0, renderDreamStatus, confirmDialog, mountAdmin };
   if (typeof globalThis !== "undefined") globalThis.LinkLoomUI = exported;
-  if (typeof document !== "undefined" && document.getElementById && document.getElementById("main")) {
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
-  }
 }());

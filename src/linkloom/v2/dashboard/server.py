@@ -18,12 +18,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+from ..graph.importer import MAX_BODY_BYTES as IMPORT_MAX_BODY_BYTES
 from .api import DashboardAPI
 
 LOOPBACK_HOST = "127.0.0.1"
 LOCAL_NAMES = (LOOPBACK_HOST, "localhost")
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_BODY_BYTES = 64 * 1024
+IMPORT_PATH = "/api/import"  # the only route that takes whole chat exports
 WRITE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 
 SECURITY_HEADERS = {
@@ -163,14 +165,15 @@ class _Handler(BaseHTTPRequestHandler):
             raise _Rejected(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "需要 Content-Type: application/json"
             )
-        self._api("POST", url, self._read_body())
+        limit = IMPORT_MAX_BODY_BYTES if url.path == IMPORT_PATH else MAX_BODY_BYTES
+        self._api("POST", url, self._read_body(limit))
 
-    def _read_body(self) -> dict:
+    def _read_body(self, limit: int = MAX_BODY_BYTES) -> dict:
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             raise _Rejected(HTTPStatus.BAD_REQUEST, "Content-Length 无效") from None
-        if length < 0 or length > MAX_BODY_BYTES:
+        if length < 0 or length > limit:
             raise _Rejected(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "请求体过大")
         if length == 0:
             return {}
