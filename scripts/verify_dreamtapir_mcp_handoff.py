@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""End-to-end check: confirm a discovery, restart, then hand off to a read-only MCP agent.
+"""End-to-end check: accept a Track 1 suggestion, restart, then hand off to a read-only MCP agent.
 
-Seeds a temporary store (two authorized projects, one revoked), drives the real
-dashboard HTTP server in a subprocess, restarts it, then talks to
-``python -m linkloom.v2.graph.mcp_readonly`` over stdio. Prints PASS/FAIL per
-check and exits nonzero on any failure. Never touches a real note library.
+Seeds a temporary store with Track 1 product data (two imported conversations organized by
+a fake grounded model) next to three legacy projects (two authorized, one revoked). Then it
+drives the real dashboard HTTP server in a subprocess (/api/v2/*), restarts it, and talks to
+``python -m linkloom.v2.graph.mcp_readonly`` over stdio, bound to the Track 1 ``workspace``
+project. Prints PASS/FAIL per check and exits nonzero on any failure. Never touches a real
+note library.
 """
 
 import asyncio
@@ -23,17 +25,24 @@ for extra in (ROOT, ROOT / "src"):
     if str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
 
-from mcp import Client, StdioServerParameters  # noqa: E402
+from mcp import Client, StdioServerParameters
 
-from linkloom.v2.store import connect, init_db  # noqa: E402
-from tests.v2.fixtures.dreamtapir_seed import (  # noqa: E402
-    GARDEN,
+from linkloom.v2.store import connect, init_db
+from linkloom.v2.web.api import ProductAPI
+from tests.v2.fixtures.dreamtapir_seed import (
     MOUSE,
     SECRET,
     SECRET_TEXT,
     seed,
 )
+from tests.v2.fixtures.dreamtapir_track1 import (
+    GOAL,
+    METHOD,
+    GroundedRunner,
+    conversation_files,
+)
 
+WORKSPACE = "workspace"
 DASHBOARD = (
     "import sys; from linkloom.v2.dashboard.command import dashboard_command; "
     "sys.exit(dashboard_command(sys.argv[1:]))"
@@ -73,7 +82,7 @@ class Dashboard:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
         headers = {"Origin": self.origin, "Content-Type": "application/json"}
         try:
-            conn.request(method, path, json.dumps(body or {}) if method == "POST" else None, headers)
+            conn.request(method, path, json.dumps(body or {}) if method != "GET" else None, headers)
             res = conn.getresponse()
             return res.status, json.loads(res.read())
         finally:
@@ -110,40 +119,38 @@ async def tool(client, name: str, **args) -> dict:
 
 
 async def agent_session(db: Path) -> None:
-    """A brand new agent bound to 小鼠职场记 continues the task with 梦境花园's experience."""
-    async with Client(mcp_params(db, MOUSE)) as client:
+    """A brand new agent bound to the Track 1 workspace reads the method the user accepted."""
+    async with Client(mcp_params(db, WORKSPACE)) as client:
         names = {t.name for t in (await client.list_tools()).tools}
         check("MCP exposes memory_links next to the read tools", "memory_links" in names)
         check("MCP exposes no write tools", not names & set(WRITE_TOOLS), str(names))
 
         data = await tool(client, "memory_links")
         links = data.get("links", [])
-        check("memory_links returns the confirmed link", data["status"] == "OK" and len(links) == 1, str(data)[:300])
+        check("memory_links returns the accepted link", data["status"] == "OK" and len(links) == 1, str(data)[:300])
+        link = links[0] if links else {}
         if links:
-            link = links[0]
-            other = link["counterpart"]
-            check("counterpart is 梦境花园 with its original quote", other["project_name"] == "梦境花园" and "ease-out" in other["quote"], str(other)[:300])
-            check("counterpart carries session and time", other["quote_session"] == "session-garden-1" and bool(other["quote_time"]))
-            check("reason explains the link", "角色动画" in link["reason"])
-            check("own side is 小鼠职场记", link["this_side"]["project_name"] == "小鼠职场记")
-        scoped = await tool(client, "memory_links", node_id="m1")
-        check("memory_links can filter by own node", len(scoped.get("links", [])) == 1)
+            method, goal = link["counterpart"], link["this_side"]
+            check("link carries the method text", link["method"] == METHOD, str(link)[:300])
+            check("method side is the original assistant quote", method["quote"] == METHOD and method["quote_speaker"] == "assistant" and method["type"] == "knowledge")
+            check("method side carries session, source and time", bool(method["quote_session"]) and bool(method["quote_time"]) and method["quote_source"] == "import")
+            check("receiving side is the user's own goal", goal["quote"] == GOAL and goal["quote_speaker"] == "user" and goal["type"] == "project")
+            check("reason quotes both records", METHOD in link["reason"] and GOAL in link["reason"])
+            scoped = await tool(client, "memory_links", node_id=goal["node_id"])
+            check("memory_links filters by own item", len(scoped.get("links", [])) == 1)
 
         # isolation
-        foreign = await tool(client, "memory_links", project_id=GARDEN)
+        foreign = await tool(client, "memory_links", project_id=MOUSE)
         check("memory_links with a foreign project_id is refused", foreign["error_code"] == "PROJECT_NOT_AUTHORIZED")
-        for node in ("g1", "s1"):
+        for node in ("m1", "g1", "s1"):
             by_node = await tool(client, "memory_links", node_id=node)
             check(f"memory_links for foreign node {node} is NODE_NOT_FOUND", by_node.get("error_code") == "NODE_NOT_FOUND" and "ease-out" not in json.dumps(by_node, ensure_ascii=False))
-        blame = await tool(client, "memory_blame", node_id="g1")
-        check("memory_blame on another project's node is rejected", blame["status"] != "OK" and "ease-out" not in json.dumps(blame, ensure_ascii=False), str(blame)[:200])
-        blame = await tool(client, "memory_blame", node_id="s1")
-        check("memory_blame on the revoked project's node is rejected", blame["status"] != "OK" and "绝密" not in json.dumps(blame, ensure_ascii=False))
-        search = await tool(client, "memory_search", query="ease-out")
-        check("memory_search stays inside the bound project", search["status"] == "OK" and search["hits"] == [])
+        for node in ("m1", "s1"):
+            blame = await tool(client, "memory_blame", node_id=node)
+            check(f"memory_blame on another project's node {node} is rejected", blame["status"] != "OK" and "绝密" not in json.dumps(blame, ensure_ascii=False), str(blame)[:200])
         search = await tool(client, "memory_search", query="缓动")
-        check("memory_search finds only own nodes", {h["node_id"] for h in search["hits"]} == {"m1"}, str(search)[:200])
-        for name in ("memory_index", "memory_log", "memory_diff", "memory_search"):
+        check("memory_search stays inside the bound project", search["status"] == "OK" and search["hits"] == [])
+        for name in ("memory_index", "memory_log", "memory_diff", "memory_search", "memory_links"):
             args = {"query": "缓动"} if name == "memory_search" else {}
             denied = await tool(client, name, project_id=SECRET, **args)
             check(f"{name} with another project_id is refused", denied["error_code"] == "PROJECT_NOT_AUTHORIZED")
@@ -173,8 +180,8 @@ def db_counts(db: Path) -> tuple[int, int]:
         )
 
 
-def binding_refused(db: Path) -> None:
-    for project in (SECRET, "no-such-project"):
+def binding_refused(db: Path, *projects: str) -> None:
+    for project in projects or (SECRET, "no-such-project"):
         run = subprocess.run(
             [sys.executable, "-m", "linkloom.v2.graph.mcp_readonly", "--db", str(db), "--project", project],
             capture_output=True,
@@ -190,44 +197,41 @@ def run(workdir: Path) -> bool:
     db = workdir / "dreamtapir.db"
     with closing(connect(str(db))) as conn:
         init_db(conn)
-        seed(conn)
+        seed(conn)  # legacy projects: the neighbours that must stay invisible
+    api = ProductAPI(db, GroundedRunner)
+    check("import commits two conversation files", api.handle("POST", "/api/v2/import/commit", {}, conversation_files())[1]["imported_count"] == 2)
+    check("fake model organizes them", api.handle("POST", "/api/v2/dream/run", {}, {})[1]["status"] == "succeeded")
 
     with dashboard(db) as server:
-        status, found = server.call("GET", "/api/discoveries")
-        pending = found["discoveries"]
-        cross = [d for d in pending if d["relation"] == "reuse" and "角色动画" in d["reason"]]
-        check("discovery lists the cross-project suggestion", status == 200 and len(cross) == 1, str(pending)[:300])
-        other = [d for d in pending if d["link_id"] != cross[0]["link_id"]]
-        status, done = server.call("POST", f"/api/discoveries/{cross[0]['link_id']}/confirm")
-        check("confirm succeeds", status == 200 and done["discovery"]["status"] == "confirmed")
-        if other:
-            status, _ = server.call("POST", f"/api/discoveries/{other[0]['link_id']}/ignore")
-            check("ignore succeeds", status == 200)
+        status, found = server.call("GET", "/api/v2/suggestions?status=pending")
+        check("suggestion lists with both quotes", status == 200 and len(found) == 1 and METHOD in found[0]["reason"] and GOAL in found[0]["reason"], str(found)[:300])
+        sug = found[0]
+        status, done = server.call("POST", f"/api/v2/suggestions/{sug['suggestion_id']}/accept")
+        check("accept succeeds", status == 200 and done["status"] == "accepted")
+        status, patched = server.call("PATCH", f"/api/v2/projects/{sug['target_id']}", {"next_step": "先发一小批面团"})
+        check("next step saved", status == 200 and patched["next_step"] == "先发一小批面团")
 
     with dashboard(db) as server:  # restarted process, reopened connection
-        link_id = cross[0]["link_id"]
-        links = server.call("GET", f"/api/links?project={MOUSE}")[1]["links"]
-        check("confirmed link survives restart, from both projects", [x["link_id"] for x in links] == [link_id] and len(server.call("GET", f"/api/links?project={GARDEN}")[1]["links"]) == 1)
-        edges = server.call("GET", "/api/graph")[1]["edges"]
-        check("link is a solid confirmed edge", any(e.get("link_id") == link_id and e["kind"] == "confirmed" for e in edges))
-        still = [d["link_id"] for d in server.call("GET", "/api/discoveries")[1]["discoveries"]]
-        check("confirmed link left the pending list", link_id not in still)
-        if other:
-            check("ignored suggestion never returns after restart", other[0]["link_id"] not in still)
+        from_k = server.call("GET", f"/api/v2/links?id={sug['knowledge_id']}")[1]
+        from_t = server.call("GET", f"/api/v2/links?id={sug['target_id']}")[1]
+        check("link survives restart, visible from both ends", len(from_k) == 1 and from_k == from_t and from_k[0]["method"] == METHOD)
+        project = server.call("GET", f"/api/v2/projects/{sug['target_id']}")[1]
+        check("project shows the attached method and next step", project["next_step"] == "先发一小批面团" and project["linked_knowledge"][0]["link_method"] == METHOD)
+        check("accepted suggestion left the pending list", server.call("GET", "/api/v2/suggestions?status=pending")[1] == [])
 
     asyncio.run(agent_session(db))
     binding_refused(db)
 
-    # Revoking the counterpart hides its content from the handoff.
-    with closing(connect(str(db))) as conn:
-        conn.execute("UPDATE projects SET authorized=0 WHERE project_id=?", (GARDEN,))
-
+    # Revoking the workspace while an agent is connected hides everything, and a new binding is refused.
     async def after_revoke() -> None:
-        async with Client(mcp_params(db, MOUSE)) as client:
+        async with Client(mcp_params(db, WORKSPACE)) as client:
+            with closing(connect(str(db))) as conn:
+                conn.execute("UPDATE projects SET authorized=0 WHERE project_id=?", (WORKSPACE,))
             data = await tool(client, "memory_links")
-            check("revoked counterpart's content is omitted", data["links"] == [] and "ease-out" not in json.dumps(data, ensure_ascii=False))
+            check("revoked workspace's content is omitted", data.get("error_code") == "PROJECT_NOT_AUTHORIZED" and METHOD not in json.dumps(data, ensure_ascii=False), str(data)[:200])
 
     asyncio.run(after_revoke())
+    binding_refused(db, WORKSPACE)
     failed = [name for name, ok, _ in results if not ok]
     print(f"\n{'PASS' if not failed else 'FAIL'}: {len(results) - len(failed)}/{len(results)} checks passed")
     for name in failed:

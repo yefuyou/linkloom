@@ -4,8 +4,8 @@ import http.client
 import json
 import re
 import threading
-from urllib.parse import quote
 from contextlib import closing
+from urllib.parse import quote
 
 import pytest
 
@@ -143,7 +143,7 @@ def test_confirm_persists_bidirectionally_across_reconnect(seeded, client):
     )
     assert status == 200 and res["discovery"]["status"] == "confirmed"
     with closing(connect(seeded)) as conn:
-        rows = conn.execute("SELECT * FROM dt_links WHERE status='confirmed'").fetchall()
+        rows = conn.execute("SELECT * FROM dtg_links WHERE status='confirmed'").fetchall()
     assert len(rows) == 1 and rows[0]["note"] == "同一套缓动"
     assert (rows[0]["a_project_id"], rows[0]["a_ref"]) < (rows[0]["b_project_id"], rows[0]["b_ref"])
     server, thread = serve(seeded)  # a fresh server on the same file
@@ -182,7 +182,7 @@ def test_ignore_persists_and_never_returns(seeded, client):
     finally:
         stop(server, thread)
     with closing(connect(seeded)) as conn:
-        n = conn.execute("SELECT count(*) FROM dt_links WHERE status='ignored'").fetchone()[0]
+        n = conn.execute("SELECT count(*) FROM dtg_links WHERE status='ignored'").fetchone()[0]
     assert n == len(ignored)
 
 
@@ -258,8 +258,8 @@ def test_purge_removes_links_and_notes(seeded, client):
     client.post(f"/api/projects/{GARDEN}/next-steps", {"next_steps": "秘密计划"})
     assert client.post(f"/api/projects/{GARDEN}/purge", {"confirm": GARDEN})[0] == 200
     with closing(connect(seeded)) as conn:
-        assert conn.execute("SELECT count(*) FROM dt_links").fetchone()[0] == 0
-        assert conn.execute("SELECT count(*) FROM dt_project_notes").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM dtg_links").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM dtg_project_notes").fetchone()[0] == 0
     assert "ease-out" not in json.dumps(client.get("/api/review")[1], ensure_ascii=False)
 
 
@@ -340,12 +340,12 @@ def test_index_and_styles_are_csp_safe():
         "mascot-image", "empty-image", "organizing-image",
     ):
         assert f"--dt-{token}:" in css, token
-    assert "#0d152b" in css.lower() and "@import" not in css and "http" not in css
+    assert "#fff9ec" in css.lower() and "#0d152b" not in css.lower() and "planetarium" not in css and "@import" not in css and "http" not in css
 
 
 def test_primary_nav_and_daily_views_avoid_jargon():
     js = read("dt.js")
-    for label in ("首页", "发现", "星图", "记忆库", "项目", "回顾", "导入", "高级管理", "接受", "忽略", "导入对话", "试用示例"):
+    for label in ("首页", "导入", "整理", "图谱", "关联依据", "记忆库", "项目", "回顾", "高级管理", "接受", "忽略", "导入对话", "试用示例"):
         assert f'"{label}"' in js
     strings = re.findall(r'"([^"\n]*[\u4e00-\u9fff][^"\n]*)"|`([^`\n]*[\u4e00-\u9fff][^`\n]*)`', js)
     text = " ".join(a or b for a, b in strings)
@@ -373,7 +373,7 @@ def test_asset_slots_are_served(client):
     for name in ("tapir-mascot-transparent", "empty-state", "frame-1-gather", "frame-2-weave"):
         assert name in readme
     css = client.raw("GET", "/assets/dreamtapir/assets.css")[2].decode()
-    urls = re.findall(r'url\("([^"]+)"\)', re.sub(r"/\*.*?\*/", "", css, flags=re.S))
+    urls = re.findall(r'url\("([^"]+)"\)', re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL))
     assert len(urls) == 5
     for url in urls:  # every mounted image exists and is served as PNG
         status, headers, body = client.raw("GET", url)

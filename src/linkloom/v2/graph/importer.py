@@ -20,7 +20,6 @@ import binascii
 import hashlib
 import io
 import json
-import re
 import sqlite3
 import zipfile
 from contextlib import closing
@@ -506,7 +505,7 @@ def _import_text(db_path: str, conn: sqlite3.Connection, name: str, text: str, r
         return
     if _writable(conn, pid) is None:
         store_mod.register_project(conn, pid, label, authorized=True)
-    from .. import models as models_mod  # noqa: PLC0415 - mirrors coldstart's lazy module pair
+    from .. import models as models_mod
 
     adapter = open_sqlite_store(store_mod, models_mod, Path(db_path))
     try:

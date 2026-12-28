@@ -10,8 +10,8 @@
   const enc = encodeURIComponent;
 
   const NAV = [
-    ["home", "首页"], ["discover", "发现"], ["starmap", "星图"], ["library", "记忆库"],
-    ["projects", "项目"], ["review", "回顾"], ["import", "导入"], ["admin", "高级管理"],
+    ["home", "首页"], ["import", "导入"], ["pending", "整理"], ["starmap", "图谱"], ["discover", "关联依据"],
+    ["review", "回顾"], ["library", "记忆库"], ["projects", "项目"], ["admin", "高级管理"],
   ];
   const TYPES = [["knowledge", "知识"], ["inspiration", "灵感"], ["project", "项目"]];
   const SOURCES = {
@@ -20,12 +20,12 @@
   const MAP_W = 900;
   const MAP_H = 560;
 
-  const MODE_KEY = "dreamtapir.mode";
-  const THEMES = [["almanac", "星仪手札"], ["planetarium", "梦境星穹"]];
-  const SAMPLE_BANNER = "示例模式 · 这里的数据是示例，不会写入你的个人记忆";
+  const THEMES = [["sakura-paper", "樱花纸面"]];
+  const DEMO_BANNER = "示例模式 · 这里是虚构的示例，不会碰到你的个人记忆";
   const DEGRADED_TEXT = "部分记录尚未整理，当前可先搜索原话";
+  const API = "/api/v2";
   const MAX_UPLOAD = 16 * 1024 * 1024;
-  const state = { overview: [], scope: "", token: 0, route: { view: "home", sub: "" }, mode: "personal", status: null };
+  const state = { scope: "", token: 0, route: { view: "home", sub: "" }, status: null, model: null, organizing: false };
   let mainEl = null;
 
   // ---- small helpers ------------------------------------------------------------
@@ -48,12 +48,7 @@
   const typeBadge = (type, label) => h("span", { class: `dt-badge type-${type}`, text: label });
   const isNarrow = () => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 600px)").matches;
 
-  /** Every request names its space, so the sample space can never touch personal data. */
-  function withMode(path) {
-    if (state.mode !== "sample") return path;
-    return path + (path.includes("?") ? "&" : "?") + "mode=sample";
-  }
-
+  /** Track 1 backend. Lists are bare arrays and errors are {"error","code"}. */
   async function api(path, options) {
     const opts = options || {};
     const init = { method: opts.method || "GET", headers: {} };
@@ -63,13 +58,13 @@
     }
     let res;
     try {
-      res = await fetch(withMode(path), init);
+      res = await fetch(API + path, init);
     } catch (err) {
       throw Object.assign(new Error("无法连接本地服务"), { status: 0 });
     }
     let data = {};
     try { data = await res.json(); } catch (err) { /* keep empty */ }
-    if (!res.ok) throw Object.assign(new Error(data.error || `请求失败（${res.status}）`), { status: res.status });
+    if (!res.ok) throw Object.assign(new Error(data.error || `请求失败（${res.status}）`), { status: res.status, code: data.code });
     return data;
   }
 
@@ -86,8 +81,7 @@
     return h("section", { class: "dt-empty" }, h("h2", { text: title }), h("p", { text: body }));
   }
 
-  const isSample = () => state.mode === "sample";
-  const scopeQuery = (key) => (state.scope ? `${key}project=${enc(state.scope)}` : "");
+  const isDemo = () => Boolean(state.status && state.status.mode === "demo");
 
   // ---- bottom drawer ---------------------------------------------------------------
 
@@ -222,7 +216,7 @@
       row(dot("project"), "项目"), row(dot("knowledge"), "知识"), row(dot("inspiration"), "灵感"),
       row(legendSwatch("suggested"), "虚线：系统发现的建议"),
       row(legendSwatch("confirmed"), "实线：你已接受的连接"),
-      row(legendSwatch("evolution"), "细线：同一想法的演变"));
+      row(legendSwatch("member"), "细线：来自同一段对话"));
   }
 
   /** Interactive SVG star map. opts: {nodes, edges, mini, marked:Set, onSelect}. */
@@ -255,7 +249,9 @@
       const p = positions.get(n.id);
       const r = n.is_hub ? 13 : 6.5 + Math.min(n.confirmed_links || 0, 4) * 1.5;
       const label = s("text", { x: r + 5, y: 4 });
-      label.textContent = n.label || n.text;
+      const full = String(n.label || n.text || "");
+      label.textContent = full.length > 16 ? full.slice(0, 15) + "…" : full;
+      label.appendChild(s("title", {}, full));
       const g = s("g", {
         class: `dt-node type-${n.type}${n.is_hub ? " hub" : ""}${marked.has(n.id) ? " match" : ""}`,
         transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`,
@@ -274,6 +270,52 @@
       selected = n.id;
       for (const [id, el] of nodeEls) el.classList.toggle("selected", id === selected);
       if (opts.onSelect) opts.onSelect(n);
+    }
+
+    function overlaps(a, b) {
+      return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+    }
+
+    function placeLabels() {
+      const placed = [];
+      for (const [id, p] of positions) {
+        const el = nodeEls.get(id);
+        if (!el) continue;
+        const core = el.querySelector(".core");
+        const rad = core ? Number(core.getAttribute("r")) || 8 : 8;
+        placed.push({ x0: p.x - rad - 2, y0: p.y - rad - 2, x1: p.x + rad + 2, y1: p.y + rad + 2 });
+      }
+      const order = [...nodeEls.entries()].sort((a, b) => {
+        const ah = a[1].classList.contains("hub") ? 0 : 1;
+        const bh = b[1].classList.contains("hub") ? 0 : 1;
+        return ah - bh;
+      });
+      for (const [id, el] of order) {
+        const label = el.querySelector("text");
+        const p = positions.get(id);
+        if (!label || !p) continue;
+        const core = el.querySelector(".core");
+        const rad = core ? Number(core.getAttribute("r")) || 8 : 8;
+        let box;
+        try { box = label.getBBox(); } catch (err) { continue; }
+        const w = box.width || 40;
+        const h = box.height || 12;
+        const gap = rad + 5;
+        const candidates = [
+          { x: gap, y: 4, anchor: "start", rect: { x0: p.x + gap, y0: p.y + 4 - h * 0.8, x1: p.x + gap + w, y1: p.y + 4 + h * 0.25 } },
+          { x: -gap, y: 4, anchor: "end", rect: { x0: p.x - gap - w, y0: p.y + 4 - h * 0.8, x1: p.x - gap, y1: p.y + 4 + h * 0.25 } },
+          { x: 0, y: rad + h + 2, anchor: "middle", rect: { x0: p.x - w / 2, y0: p.y + rad + 2, x1: p.x + w / 2, y1: p.y + rad + 2 + h } },
+          { x: 0, y: -(rad + 4), anchor: "middle", rect: { x0: p.x - w / 2, y0: p.y - rad - 4 - h, x1: p.x + w / 2, y1: p.y - rad - 4 } },
+        ];
+        let chosen = candidates[0];
+        for (const c of candidates) {
+          if (!placed.some((q) => overlaps(c.rect, q))) { chosen = c; break; }
+        }
+        label.setAttribute("x", chosen.x.toFixed(1));
+        label.setAttribute("y", chosen.y.toFixed(1));
+        label.setAttribute("text-anchor", chosen.anchor);
+        placed.push(chosen.rect);
+      }
     }
 
     function apply() {
@@ -312,6 +354,79 @@
       view.tx = view.w / 2 - ((x0 + x1) / 2) * view.k;
       view.ty = view.h / 2 - ((y0 + y1) / 2) * view.k;
       apply();
+      placeLabels();
+      keepLabelsInside();
+      separateLabels();
+    }
+
+    function separateLabels() {
+      if (!view.k) return;
+      const labels = [...nodeEls.entries()].map(([id, el]) => ({ id, el, label: el.querySelector("text") })).filter((x) => x.label);
+      const hit = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+      for (let pass = 0; pass < 4; pass += 1) {
+        let moved = false;
+        for (let i = 0; i < labels.length; i += 1) {
+          for (let j = i + 1; j < labels.length; j += 1) {
+            const a = labels[i].label.getBoundingClientRect();
+            const b = labels[j].label.getBoundingClientRect();
+            if (!hit(a, b)) continue;
+            const target = labels[j];
+            const core = target.el.querySelector(".core");
+            const rad = core ? Number(core.getAttribute("r")) || 8 : 8;
+            const y = Number(target.label.getAttribute("y")) || 4;
+            target.label.setAttribute("y", (Math.max(y, rad + 4) + (b.height / view.k) + 3).toFixed(1));
+            moved = true;
+          }
+        }
+        if (!moved) break;
+      }
+      keepLabelsInside();
+    }
+
+    function keepLabelsInside() {
+      const margin = 8;
+      const svgBox = svg.getBoundingClientRect();
+      if (!svgBox.width || !view.k) return;
+      for (const [id, el] of nodeEls) {
+        const label = el.querySelector("text");
+        if (!label) continue;
+        const core = el.querySelector(".core");
+        const rad = core ? Number(core.getAttribute("r")) || 8 : 8;
+        const gap = rad + 5;
+        const sides = [
+          { x: gap, y: 4, anchor: "start" },
+          { x: -gap, y: 4, anchor: "end" },
+          { x: 0, y: rad + 16, anchor: "middle" },
+          { x: 0, y: -(rad + 6), anchor: "middle" },
+        ];
+        const fits = () => {
+          const box = label.getBoundingClientRect();
+          return box.left >= svgBox.left + margin && box.right <= svgBox.right - margin
+            && box.top >= svgBox.top + margin && box.bottom <= svgBox.bottom - margin;
+        };
+        if (fits()) continue;
+        let placed = false;
+        for (const side of sides) {
+          label.setAttribute("x", side.x.toFixed(1));
+          label.setAttribute("y", side.y.toFixed(1));
+          label.setAttribute("text-anchor", side.anchor);
+          if (fits()) { placed = true; break; }
+        }
+        if (placed) continue;
+        label.setAttribute("y", (rad + 16).toFixed(1));
+        label.setAttribute("text-anchor", "middle");
+        let x = 0;
+        label.setAttribute("x", "0");
+        for (let i = 0; i < 3; i += 1) {
+          const box = label.getBoundingClientRect();
+          let dx = 0;
+          if (box.left < svgBox.left + margin) dx = (svgBox.left + margin) - box.left;
+          else if (box.right > svgBox.right - margin) dx = (svgBox.right - margin) - box.right;
+          if (!dx) break;
+          x += dx / view.k;
+          label.setAttribute("x", x.toFixed(1));
+        }
+      }
     }
 
     function zoomAt(clientX, clientY, factor) {
@@ -395,8 +510,8 @@
     if (!opts.mini) {
       const tool = (label, text, fn) => h("button", { text, attrs: { type: "button", "aria-label": label, title: label }, on: { click: fn } });
       root.append(
-        h("div", { class: "dt-tools" }, tool("放大", "+", () => zoomBy(1.25)), tool("缩小", "−", () => zoomBy(1 / 1.25)), tool("回到全景", "◎", fit)),
-        buildLegend());
+        h("div", { class: "dt-tools" }, tool("放大", "+", () => zoomBy(1.25)), tool("缩小", "−", () => zoomBy(1 / 1.25)), tool("回到全景", "◎", fit)));
+      root.legend = buildLegend();
     }
 
     drawField();
@@ -411,130 +526,187 @@
     return { el: root, centerOn, mark, fit, zoomBy, select: (id) => { const n = nodes.find((x) => x.id === id); if (n) select(n); }, nodeEls, positions };
   }
 
+  // ---- data from the Track 1 backend ------------------------------------------------------------
+
+  const SPEAKERS = { user: "你", assistant: "助手", tool: "工具" };
+  const KINDS = { project: ["project", "项目"], knowledge: ["knowledge", "知识"], idea: ["inspiration", "灵感"] };
+  const speakerLabel = (speaker) => SPEAKERS[speaker] || "未知";
+  const firstEvidence = (item) => (item.evidence && item.evidence[0]) || null;
+  const groupKey = (item) => { const ev = firstEvidence(item); return (ev && ev.session_id) || "none"; };
+  const stale = (token) => token !== state.token;
+  const goProject = (id) => { location.hash = `#project/${enc(id)}`; };
+  const invalidate = () => { state.model = null; };
+
+  /** Items grouped by the conversation they came from. A project item names its group; otherwise the conversation title does. */
+  async function loadModel() {
+    const [projects, knowledge, ideas, pending, accepted] = await Promise.all([
+      api("/projects"), api("/knowledge"), api("/ideas"),
+      api("/suggestions?status=pending"), api("/suggestions?status=accepted"),
+    ]);
+    const lists = await Promise.all(knowledge.slice(0, 300).map((k) => api(`/links?id=${enc(k.item_id)}`)));
+    const links = new Map();
+    for (const link of lists.flat()) links.set(link.link_id, link);
+    const items = [...projects, ...knowledge, ...ideas];
+    const groups = new Map();
+    for (const item of items) {
+      const key = groupKey(item);
+      if (!groups.has(key)) groups.set(key, { key, title: "", project: null, items: [] });
+      const g = groups.get(key);
+      g.items.push(item);
+      if (item.kind === "project" && !g.project) g.project = item;
+      const ev = firstEvidence(item);
+      if (ev && ev.title && !g.title) g.title = ev.title;
+    }
+    for (const g of groups.values()) g.label = g.project ? g.project.title : g.title || "未归类";
+    return { items, byId: new Map(items.map((i) => [i.item_id, i])), groups, pending, accepted, links: [...links.values()] };
+  }
+
+  async function getModel() {
+    if (!state.model) state.model = await loadModel();
+    return state.model;
+  }
+
+  const inScope = (model, item) => !state.scope || groupKey(item) === state.scope;
+  const scopedPending = (model) => model.pending.filter((s) => inScope(model, s.knowledge) || inScope(model, s.target));
+
+  /** Star map nodes and edges. keys limits the map to some conversation groups. */
+  function buildGraph(model, keys) {
+    const nodes = [];
+    const edges = [];
+    const linked = new Map();
+    for (const l of model.links) for (const id of [l.knowledge_id, l.target_id]) linked.set(id, (linked.get(id) || 0) + 1);
+    for (const g of model.groups.values()) {
+      if (keys && !keys.has(g.key)) continue;
+      const hubId = g.project ? g.project.item_id : `group:${g.key}`;
+      if (!g.project) nodes.push({ id: hubId, type: "project", type_label: "项目", label: g.label, text: g.label, project_id: g.key, is_hub: true, virtual: true });
+      for (const item of g.items) {
+        const [type, typeLabel] = KINDS[item.kind];
+        const hub = Boolean(g.project) && item.item_id === g.project.item_id;
+        nodes.push({ id: item.item_id, type, type_label: typeLabel, label: item.title, text: item.title, project_id: g.key, is_hub: hub, confirmed_links: linked.get(item.item_id) || 0, item });
+        if (!hub) edges.push({ source: hubId, target: item.item_id, kind: "member" });
+      }
+    }
+    const ids = new Set(nodes.map((n) => n.id));
+    for (const s of model.pending) {
+      if (ids.has(s.knowledge_id) && ids.has(s.target_id)) edges.push({ source: s.knowledge_id, target: s.target_id, kind: "suggested", reason: s.reason });
+    }
+    for (const l of model.links) {
+      if (ids.has(l.knowledge_id) && ids.has(l.target_id)) edges.push({ source: l.knowledge_id, target: l.target_id, kind: "confirmed", reason: l.method });
+    }
+    return { nodes, edges };
+  }
+
   // ---- shared renderers (pure: data in, element out) ------------------------------------
 
-  const shortId = (id) => (id && id.length > 10 ? id.slice(0, 8) : id);
-
   /** Who said it, when, and where it came from, in plain words. */
-  function provenanceLine(src) {
-    const who = src.speaker || src.quote_speaker || "未知";
-    const when = fmtDate(src.time || src.quote_time);
+  function provenanceLine(ev) {
     const where = [];
-    const source = src.source || src.quote_source;
-    const session = src.session_id || src.quote_session;
-    const file = src.source_path || src.quote_source_path;
-    if (source) where.push(`来自 ${sourceLabel(source)}`);
-    if (session) where.push(`对话 ${shortId(session)}`);
-    if (file) where.push(`文件 ${file}`);
+    if (ev.source) where.push(`来自 ${sourceLabel(ev.source)}`);
+    if (ev.title) where.push(`对话「${ev.title}」`);
     return h("p", { class: "dt-meta" },
-      h("span", { class: "dt-who", text: `${who}说` }), ` · ${when}` + (where.length ? ` · ${where.join(" · ")}` : ""));
+      h("span", { class: "dt-who", text: `${speakerLabel(ev.speaker)}说` }),
+      ` · ${fmtDate(ev.date)}` + (where.length ? ` · ${where.join(" · ")}` : ""));
   }
 
-  function quoteCard(sd, opts) {
-    if (sd.is_hub) {
-      return h("div", { class: "dt-card" },
-        h("div", { class: "dt-row" }, typeBadge(sd.type, sd.type_label), h("strong", { text: sd.project_name })),
-        h("p", { class: "dt-meta", text: "这是一个项目。" }));
-    }
-    const original = sd.quote_is_original;
-    return h("div", { class: "dt-card" },
-      h("div", { class: "dt-row" }, typeBadge(sd.type, sd.type_label), h("strong", { text: sd.project_name })),
-      h("p", { class: "dt-quote", text: sd.quote || sd.text }),
-      original ? provenanceLine(sd) : h("p", { class: "dt-meta", text: "没有找到原话，这是整理后的记忆文字。" }),
-      opts && opts.method && sd.method ? h("p", { class: "dt-method", text: `这里写下的做法：${sd.method}` }) : null);
-  }
+  const evidenceBlock = (ev) => [h("p", { class: "dt-quote", text: ev.quote }), provenanceLine(ev)];
+  const kindBadge = (item) => typeBadge(KINDS[item.kind][0], KINDS[item.kind][1]);
 
-  const pairTitle = (link) => (link.a.project_id === link.b.project_id
-    ? `${link.a.project_name} 内部`
-    : `${link.a.project_name} ⇄ ${link.b.project_name}`);
-
-  function discoveryCard(link, onPick, current) {
-    const body = [
-      h("p", { class: "dt-reason", text: link.reason }),
-      h("div", { class: "dt-row" }, typeBadge(link.a.type, link.a.type_label), typeBadge(link.b.type, link.b.type_label),
-        h("span", { class: "dt-meta", text: pairTitle(link) })),
-    ];
-    return h("button", { class: "dt-card dt-pick dt-suggest", attrs: { type: "button", "aria-current": current ? "true" : null }, on: { click: () => onPick(link) } }, body);
-  }
-
-  function nodeDetail(detail, handlers) {
-    const n = detail.node;
+  function itemCard(item, opts) {
+    const o = opts || {};
     const parts = [
-      h("div", { class: "dt-row" }, typeBadge(n.type, n.type_label), h("strong", { text: n.project_name })),
-      h("p", { class: "dt-text", text: n.text }),
-      h("p", { class: "dt-meta", text: n.is_hub ? "这是一个项目" : `记于 ${fmtDate(n.time)}` + (n.raw ? " · 原话，还没整理" : "") }),
-      n.method ? h("p", { class: "dt-method", text: `这里写下的做法：${n.method}` }) : null,
+      h("div", { class: "dt-row" }, kindBadge(item), h("strong", { text: item.title })),
     ];
-    if (detail.quotes.length) {
-      parts.push(h("h3", { text: "原话", class: "dt-section-title" }));
-      for (const q of detail.quotes.slice(0, 3)) {
-        parts.push(h("p", { class: "dt-quote", text: q.content }), provenanceLine(q));
-      }
-    } else if (!n.is_hub) {
-      parts.push(h("p", { class: "dt-meta", text: "没有找到对应的原话。" }));
+    if (item.summary && item.summary !== item.title) parts.push(h("p", { class: "dt-text", text: item.summary }));
+    if (item.kind === "knowledge" && item.method) parts.push(h("p", { class: "dt-method", text: `这里写下的做法：${o.method || item.method}` }));
+    if (item.kind !== "knowledge" && item.next_step) parts.push(h("p", { class: "dt-text", text: `下一步：${item.next_step}` }));
+    for (const ev of (item.evidence || []).slice(0, o.evidence || 2)) parts.push(...evidenceBlock(ev));
+    if (!(item.evidence || []).length) parts.push(h("p", { class: "dt-meta", text: "没有找到原话。" }));
+    return h("article", { class: "dt-card" }, parts);
+  }
+
+  function suggestionCard(s, onPick, current) {
+    return h("button", { class: "dt-card dt-pick dt-suggest", attrs: { type: "button", "aria-current": current ? "true" : null }, on: { click: () => onPick(s) } },
+      h("p", { class: "dt-reason", text: s.reason }),
+      h("div", { class: "dt-row" }, kindBadge(s.knowledge), kindBadge(s.target),
+        h("span", { class: "dt-meta", text: `「${s.knowledge.title}」可以试试用在「${s.target.title}」` })));
+  }
+
+  function suggestionDetail(s, model, hooks) {
+    const box = h("div", { class: "dt-page" });
+    const mapHost = h("div", { class: "dt-mini-host" });
+    const note = h("div", { attrs: { "aria-live": "polite" } });
+    const actions = h("div", { class: "dt-actions" });
+    const keys = new Set([groupKey(s.knowledge), groupKey(s.target)]);
+    const graph = buildGraph(model, keys);
+    mapHost.replaceChildren(createStarMap({ nodes: graph.nodes, edges: graph.edges, mini: true, marked: new Set([s.knowledge_id, s.target_id]) }).el);
+    const lock = (on) => { for (const b of actions.querySelectorAll("button")) b.disabled = on; };
+    const decide = async (action) => {
+      lock(true);
+      try {
+        await api(`/suggestions/${enc(s.suggestion_id)}/${action}`, { method: "POST", body: {} });
+      } catch (err) { lock(false); toast(err.message, true); return; }
+      invalidate();
+      await refreshShell();
+      if (action === "accept") { toast("已接受，带你去看看这个项目"); hooks.accepted(s.target_id); return; }
+      actions.replaceChildren();
+      note.replaceChildren(h("p", { class: "dt-success", text: "已忽略，这条发现之后不会再出现。" }),
+        hooks.next ? h("button", { class: "dt-btn", text: "看下一条", attrs: { type: "button" }, on: { click: hooks.next } }) : null);
+      hooks.dismissed(s);
+      toast("已忽略");
+    };
+    if (s.status === "pending") {
+      actions.append(
+        h("button", { class: "dt-btn primary", text: "接受", attrs: { type: "button" }, on: { click: () => decide("accept") } }),
+        h("button", { class: "dt-btn", text: "忽略", attrs: { type: "button" }, on: { click: () => decide("dismiss") } }));
+    } else if (s.status === "accepted") {
+      note.append(h("p", { class: "dt-success", text: "这条连接你已经接受过了。" }),
+        h("button", { class: "dt-btn", text: "去项目里看看", attrs: { type: "button" }, on: { click: () => hooks.accepted(s.target_id) } }));
+    } else {
+      note.append(h("p", { class: "dt-success", text: "这条发现已被忽略。" }));
     }
-    const confirmed = detail.links.filter((l) => l.status === "confirmed");
-    const pending = detail.links.filter((l) => l.status === "suggested");
-    const other = (l) => (l.a.gid === n.id ? l.b : l.a);
-    if (confirmed.length) {
-      parts.push(h("h3", { text: "已接受的连接", class: "dt-section-title" }));
-      for (const l of confirmed) {
-        parts.push(h("p", { class: "dt-text", text: `${other(l).project_name}：${other(l).text}` }), h("p", { class: "dt-meta", text: l.reason }));
+    box.append(mapHost, h("p", { class: "dt-reason", text: s.reason }),
+      h("div", { class: "dt-pair" }, itemCard(s.knowledge, { evidence: 1 }), itemCard(s.target, { evidence: 1 })), actions, note);
+    return box;
+  }
+
+  function itemDetail(node, model, handlers) {
+    const item = node.item;
+    if (!item) {
+      return h("div", { class: "dt-page" },
+        h("div", { class: "dt-row" }, typeBadge("project", "项目"), h("strong", { text: node.label })),
+        h("p", { class: "dt-meta", text: "这些记录来自同一段对话，所以放在一起。" }));
+    }
+    const parts = [itemCard(item, { evidence: 3 })];
+    const mine = model.links.filter((l) => l.knowledge_id === item.item_id || l.target_id === item.item_id);
+    if (mine.length) {
+      parts.push(h("h3", { class: "dt-section-title", text: "已接受的连接" }));
+      for (const l of mine) {
+        const other = model.byId.get(l.knowledge_id === item.item_id ? l.target_id : l.knowledge_id);
+        if (other) parts.push(h("p", { class: "dt-text", text: other.title }), h("p", { class: "dt-meta", text: `做法：${l.method}` }));
       }
     }
-    if (pending.length) {
-      parts.push(h("h3", { text: "等你看看的发现", class: "dt-section-title" }));
-      for (const l of pending) {
-        parts.push(h("p", { class: "dt-meta", text: `${other(l).project_name}：${other(l).text}` }),
-          h("button", { class: "dt-btn small", text: "去看看", attrs: { type: "button" }, on: { click: () => handlers.openDiscovery(l.link_id) } }));
+    const open = model.pending.filter((s) => s.knowledge_id === item.item_id || s.target_id === item.item_id);
+    if (open.length) {
+      parts.push(h("h3", { class: "dt-section-title", text: "等你看看的发现" }));
+      for (const s of open) {
+        parts.push(h("p", { class: "dt-meta", text: s.reason }),
+          h("button", { class: "dt-btn small", text: "去看看", attrs: { type: "button" }, on: { click: () => handlers.openSuggestion(s.suggestion_id) } }));
       }
+    }
+    if (item.kind !== "knowledge") {
+      parts.push(h("a", { class: "dt-btn small", text: "打开项目页", attrs: { href: `#project/${enc(item.item_id)}` } }));
     }
     return h("div", { class: "dt-page" }, parts);
   }
 
-  function libraryCard(item) {
-    const parts = [
-      h("div", { class: "dt-row" }, typeBadge(item.type, item.type_label), h("span", { class: "dt-meta", text: `${item.project_name} · ${fmtDate(item.time)}` + (item.raw ? " · 还没整理" : "") })),
-      h("p", { class: "dt-text", text: item.text }),
-    ];
-    if (item.method) parts.push(h("p", { class: "dt-method", text: `这里写下的做法：${item.method}` }));
-    if (item.quote && item.quote_is_original) {
-      parts.push(h("details", {}, h("summary", { text: "查看原话" }), h("p", { class: "dt-quote", text: item.quote }),
-        h("p", { class: "dt-meta", text: `${item.quote_speaker || "未知"}说 · ${fmtDate(item.time)}` })));
-    }
-    if (item.confirmed_links) {
-      parts.push(h("p", { class: "dt-meta", text: `已接受的连接 ${item.confirmed_links} 条` }));
-      for (const l of item.links) parts.push(h("p", { class: "dt-meta", text: `⇄ ${l.counterpart.project_name}：${l.counterpart.text}` }));
-    }
-    return h("article", { class: "dt-card" }, parts);
-  }
-
   // ---- views -----------------------------------------------------------------------------
-
-  const stale = (token) => token !== state.token;
 
   function degradedBanner() {
     const st = state.status;
-    if (!st || !st.pending) return null;
+    if (!st || !st.unorganized_count) return null;
     return h("div", { class: "dt-degraded", attrs: { role: "status" } },
       h("p", { text: DEGRADED_TEXT }),
       h("a", { class: "dt-btn small", text: "看看哪些记录还没整理", attrs: { href: "#pending" } }));
-  }
-
-  // ---- importing ----------------------------------------------------------------------------
-
-  function toBase64(bytes) {
-    let bin = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
-  }
-
-  async function uploadBody(file) {
-    if (file.size > MAX_UPLOAD) throw new Error(`「${file.name}」太大了，单个文件请小于 ${MAX_UPLOAD / 1024 / 1024} MB`);
-    if (file.name.toLowerCase().endsWith(".zip")) {
-      return { filename: file.name, content_base64: toBase64(new Uint8Array(await file.arrayBuffer())) };
-    }
-    return { filename: file.name, content: await file.text() };
   }
 
   function dreaming() {
@@ -542,88 +714,128 @@
       h("span", { class: "f1" }), h("span", { class: "f2" }));
   }
 
-  /** Where to find the files, in plain words. Loaded from the server so the text stays in one place. */
+  /** One organize run. The backend answers pending_model when no local model is available. */
+  async function organizeNow() {
+    if (state.organizing) return null;
+    state.organizing = true;
+    try {
+      const run = await api("/dream/run", { method: "POST", body: {} });
+      invalidate();
+      await refreshShell();
+      return run;
+    } finally { state.organizing = false; }
+  }
+
+  /** Fire and forget after an import or a demo switch. Never blocks the screen. */
+  function autoOrganize() {
+    const st = state.status;
+    if (!st || !st.unorganized_count || !st.model_status || !st.model_status.available) return;
+    organizeNow().then((run) => {
+      if (run && run.status === "succeeded") toast("食梦貘整理好了");
+      if (run && !drawer && state.route.view !== "import") render();
+    }).catch(() => { /* leaves the records pending */ });
+  }
+
+  /** Where to find the files, in plain words, straight from the backend. */
   function fileGuide() {
     const box = h("div", { class: "dt-help" });
-    api("/api/import/guide").then((data) => {
-      box.replaceChildren(...data.locations.map((l) => h("div", { class: "dt-card" },
-        h("h3", { text: l.title }), h("p", { text: l.steps }), h("p", { class: "dt-meta", text: `要选的文件：${l.files}` }))));
+    const titles = [["chatgpt", "ChatGPT"], ["claude_code", "Claude Code"], ["codex", "Codex"], ["privacy", "隐私"]];
+    api("/import/guide").then((data) => {
+      box.replaceChildren(...titles.filter(([k]) => data[k]).map(([k, t]) => h("div", { class: "dt-card" }, h("h3", { text: t }), h("p", { text: data[k] }))));
     }).catch((err) => box.replaceChildren(h("p", { class: "dt-error", text: err.message })));
     return box;
   }
 
-  function importResult(r) {
-    const made = r.conversations.filter((c) => !c.skipped);
-    const lines = [h("p", { class: "dt-success", text: `「${r.filename}」读好了（${r.format}）：${made.length} 组对话，新记下 ${r.episodes_created} 条` + (r.episodes_existing ? `，${r.episodes_existing} 条之前已经有了` : "") + "。" })];
-    if (made.length) lines.push(h("p", { class: "dt-meta", text: `自动分成这些项目：${made.map((c) => c.name).join("、")}` }));
-    for (const w of r.skipped.concat(r.warnings)) lines.push(h("p", { class: "dt-meta", text: w }));
-    if (r.redactions) lines.push(h("p", { class: "dt-meta", text: `其中 ${r.redactions} 处疑似密码或密钥已经自动遮住。` }));
+  function previewLines(p) {
+    const lines = [];
+    for (const f of p.files) {
+      lines.push(f.error
+        ? h("p", { class: "dt-error", text: `「${f.filename}」${f.error}` })
+        : h("p", { class: "dt-text", text: `「${f.filename}」：${f.format}，${f.sessions} 组对话，${f.messages} 条消息` }));
+    }
+    lines.push(h("p", { class: "dt-success", text: `可以新记下 ${p.new_count} 条` + (p.duplicate_count ? `，${p.duplicate_count} 条之前已经有了` : "") + "。" }));
+    if (p.redaction_count) {
+      lines.push(h("p", { class: "dt-meta", text: `其中 ${p.redaction_count} 处疑似密码或密钥，导入时会自动遮住。` }));
+      for (const r of p.redactions.slice(0, 5)) lines.push(h("p", { class: "dt-meta", text: `${r.filename} 第 ${r.index + 1} 段：${r.preview}` }));
+    }
     return lines;
   }
 
-  /** File picker for any number of files. Calls onDone(count) after at least one succeeded. */
+  /** Pick files, look at a read-only preview, then commit. onDone runs after a commit. */
   function importPanel(onDone) {
     const log = h("div", { class: "dt-import-log", attrs: { "aria-live": "polite" } });
-    const input = h("input", { attrs: { type: "file", multiple: true, accept: ".json,.jsonl,.zip,.md,.txt", "aria-label": "选择要导入的对话文件" } });
+    const input = h("input", { attrs: { type: "file", multiple: true, accept: ".json,.jsonl,.md,.txt", "aria-label": "选择要导入的对话文件" } });
     const drop = h("div", { class: "dt-drop" },
-      h("strong", { text: "把对话文件放到这里，或者点下面选择文件（可以一次选两个）" }),
+      h("strong", { text: "选两个对话文件，先看预览，再确认导入" }),
       input,
-      h("p", { class: "dt-meta", text: "文件只在这台电脑上读取，不会发到外面，也不需要任何账号或密钥。" }));
+      h("p", { class: "dt-meta", text: "文件只在这台电脑上读取，不需要任何账号或密钥，也不用先建项目或打标签。" }));
     let busy = false;
-    const run = async (files) => {
+    const read = async (files) => {
+      const out = [];
+      for (const file of files) {
+        if (file.size > MAX_UPLOAD) throw new Error(`「${file.name}」太大了，单个文件请小于 ${MAX_UPLOAD / 1024 / 1024} MB`);
+        out.push({ filename: file.name, content: await file.text() });
+      }
+      return out;
+    };
+    const commit = async (body) => {
+      busy = true;
+      log.replaceChildren(dreaming(), h("p", { class: "dt-muted", text: "食梦貘正在读你的对话…" }));
+      try {
+        const res = await api("/import/commit", { method: "POST", body });
+        invalidate();
+        await refreshShell();
+        log.replaceChildren(h("p", { class: "dt-success", text: `导入好了：新记下 ${res.imported_count} 条` + (res.skipped_duplicates ? `，${res.skipped_duplicates} 条之前已经有了` : "") + "。" }),
+          res.unorganized_count ? h("p", { class: "dt-meta", text: `${res.unorganized_count} 条记录等待整理。` }) : null,
+          h("button", { class: "dt-btn primary big", text: "去看看食梦貘发现了什么", attrs: { type: "button" }, on: { click: () => onDone(res) } }));
+        autoOrganize();
+      } catch (err) { log.replaceChildren(h("p", { class: "dt-error", text: `没能导入：${err.message}` })); }
+      busy = false;
+    };
+    const preview = async (files) => {
       if (busy || !files.length) return;
       busy = true;
-      input.disabled = true;
-      log.replaceChildren(dreaming(), h("p", { class: "dt-muted", text: "食梦貘正在读你的对话…" }));
-      const lines = [];
-      let ok = 0;
-      for (const file of files) {
-        try {
-          lines.push(...importResult(await api("/api/import", { method: "POST", body: await uploadBody(file) })));
-          ok += 1;
-        } catch (err) {
-          lines.push(h("p", { class: "dt-error", text: `「${file.name}」没能导入：${err.message}` }));
-        }
-      }
-      busy = false;
-      input.disabled = false;
+      log.replaceChildren(h("p", { class: "dt-muted", text: "正在预览…" }));
+      try {
+        const body = { files: await read(files) };
+        const p = await api("/import/preview", { method: "POST", body });
+        const ok = p.files.some((f) => !f.error) && p.new_count > 0;
+        const go = h("button", { class: "dt-btn primary", text: "确认导入", attrs: { type: "button", disabled: ok ? null : "" }, on: { click: () => { go.disabled = true; busy = false; commit(body); } } });
+        log.replaceChildren(...previewLines(p), h("div", { class: "dt-actions" }, go));
+      } catch (err) { log.replaceChildren(h("p", { class: "dt-error", text: err.message })); }
       input.value = "";
-      log.replaceChildren(...lines);
-      if (ok) {
-        log.append(h("button", { class: "dt-btn primary big", text: "去看看食梦貘发现了什么", attrs: { type: "button" }, on: { click: () => onDone(ok) } }));
-        await refreshShell();
-      }
+      busy = false;
     };
-    input.addEventListener("change", () => run([...input.files]));
+    input.addEventListener("change", () => preview([...input.files]));
     for (const type of ["dragenter", "dragover"]) drop.addEventListener(type, (ev) => { ev.preventDefault(); drop.classList.add("over"); });
     for (const type of ["dragleave", "drop"]) drop.addEventListener(type, (ev) => { ev.preventDefault(); drop.classList.remove("over"); });
-    drop.addEventListener("drop", (ev) => run([...(ev.dataTransfer ? ev.dataTransfer.files : [])]));
-    return h("div", { class: "dt-page" }, drop, log, h("h2", { class: "dt-section-title", text: "文件去哪里拿" }), fileGuide());
+    drop.addEventListener("drop", (ev) => preview([...(ev.dataTransfer ? ev.dataTransfer.files : [])]));
+    return h("div", { class: "dt-page" }, drop, log);
   }
 
   async function viewImport(token) {
     if (stale(token)) return;
     mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "导入对话" }),
-      h("p", { class: "dt-lede", text: isSample() ? "示例模式里导入的文件只会放进示例空间。" : "把你和 AI 聊过的记录交给食梦貘，它会自己按对话分好项目，不用先建任何东西。" }),
-      importPanel(() => { location.hash = "#home"; })));
+      h("p", { class: "dt-lede", text: isDemo() ? "示例模式里导入的文件只会放进示例空间。" : "把你和 AI 聊过的记录交给食梦貘，它会自己整理，不用先建任何东西。" }),
+      importPanel(() => { location.hash = "#home"; }),
+      h("h2", { class: "dt-section-title", text: "文件去哪里拿" }), fileGuide()));
   }
 
-  async function startSample() {
+  async function switchMode(mode, reset) {
     try {
-      setMode("sample");
-      await api("/api/sample/load", { method: "POST", body: {} });
+      state.status = await api(reset ? "/workspace/demo/reset" : "/workspace/mode", { method: "POST", body: reset ? {} : { mode } });
+      invalidate();
+      state.scope = "";
       await refreshShell();
-      toast("已载入示例");
-      if (location.hash === "#home" || !location.hash) await render(); else location.hash = "#home";
-    } catch (err) {
-      setMode("personal");
-      await refreshShell();
-      toast(err.message, true);
-    }
+      toast(mode === "demo" ? "已进入示例" : "已回到你的记忆");
+      location.hash = "#home";
+      await render();
+      if (mode === "demo") autoOrganize();
+    } catch (err) { toast(err.message, true); }
   }
 
   function viewFirstOpen() {
-    const guide = h("div", { class: "dt-page", attrs: { hidden: true, id: "dt-first-import" } });
+    const guide = h("div", { class: "dt-page", attrs: { hidden: true } });
     const open = () => {
       if (guide.hasAttribute("hidden")) {
         guide.removeAttribute("hidden");
@@ -639,63 +851,60 @@
         h("h1", { text: "把聊过的话交给食梦貘" }),
         h("p", { class: "dt-lede", text: "导入你和 AI 的对话，它会替你收好零散的念头，再告诉你哪里可以互相借鉴。" }),
         h("div", { class: "dt-actions" },
-          entry("导入对话", "从 ChatGPT、Claude 等导出的文件", true, open),
-          entry("试用示例", "先看一个现成的例子，不会动你的记忆", false, startSample)))),
-      guide));
+          entry("导入对话", "从 ChatGPT、Claude Code、Codex 导出的文件", true, open),
+          entry("试用示例", "先看一个现成的例子，不会动你的记忆", false, () => switchMode("demo"))))),
+      h("h2", { class: "dt-section-title", text: "文件去哪里拿" }), fileGuide(), guide));
   }
 
   // ---- home ----------------------------------------------------------------------------------
 
   async function viewHome(token) {
-    if (state.status && state.status.empty && !isSample()) { viewFirstOpen(); return; }
-    const [review, disc, links] = await Promise.all([
-      api("/api/review"), api("/api/discoveries" + scopeQuery("?")), api("/api/links" + scopeQuery("?")),
-    ]);
+    if (state.status && state.status.is_empty && !isDemo()) { viewFirstOpen(); return; }
+    const model = await getModel();
     if (stale(token)) return;
-    const mine = state.scope ? review.projects.find((p) => p.project_id === state.scope) : null;
-    const counts = mine
-      ? { knowledge: mine.counts.knowledge, inspiration: mine.counts.inspiration, projects: 1, confirmed: mine.confirmed_links, suggested: mine.pending }
-      : { knowledge: review.counts.knowledge, inspiration: review.counts.inspiration, projects: review.counts.projects, confirmed: review.links.confirmed, suggested: review.links.pending };
+    const pending = scopedPending(model);
     const tile = (n, label, hash) => h("a", { class: "dt-card dt-count", attrs: { href: hash } }, h("strong", { text: n }), h("span", { text: label }));
+    const kinds = (kind) => model.items.filter((i) => i.kind === kind && inScope(model, i)).length;
     const page = h("div", { class: "dt-page" });
     page.append(h("section", { class: "dt-hero" },
       h("div", {}, h("h1", { text: "欢迎回来" }), h("p", { text: "你之前随口说过的话、一闪而过的点子，食梦貘都替你收着了。来看看它们之间悄悄长出了什么联系。" })),
       h("div", { class: "dt-hero-art", attrs: { "aria-hidden": "true" } })));
     const banner = degradedBanner();
     if (banner) page.append(banner);
-    const pending = disc.discoveries.slice(0, 3);
     page.append(h("section", {}, h("h2", { class: "dt-section-title", text: "食梦貘发现了" }),
       pending.length
-        ? h("div", { class: "dt-grid" }, pending.map((l) => discoveryCard(l, (x) => { location.hash = `#discover/${x.link_id}`; })))
+        ? h("div", { class: "dt-grid" }, pending.slice(0, 3).map((s) => suggestionCard(s, (x) => { location.hash = `#discover/${enc(x.suggestion_id)}`; })))
         : h("p", { class: "dt-muted", text: "暂时没有新的发现，等你记下更多想法，食梦貘会继续留意。" })));
     page.append(h("section", { class: "dt-counts", attrs: { "aria-label": "数量一览" } },
-      tile(counts.knowledge, "知识", "#library"), tile(counts.inspiration, "灵感", "#library"), tile(counts.projects, "项目", "#projects"),
-      tile(counts.confirmed, "已接受的连接", "#review"), tile(counts.suggested, "待看发现", "#discover")));
-    const recent = links.links.slice(0, 3);
+      tile(kinds("knowledge"), "知识", "#library"), tile(kinds("idea"), "灵感", "#library"), tile(kinds("project"), "项目", "#projects"),
+      tile(model.links.length, "已接受的连接", "#review"), tile(pending.length, "待看发现", "#discover")));
+    const recent = model.links.slice(-3).reverse();
     page.append(h("section", {}, h("h2", { class: "dt-section-title", text: "最近接受的连接" }),
       recent.length
-        ? h("div", { class: "dt-grid" }, recent.map((l) => h("div", { class: "dt-card" }, h("strong", { text: pairTitle(l) }), h("p", { class: "dt-meta", text: l.reason }), h("p", { class: "dt-meta", text: `接受于 ${fmtDate(l.decided_at)}` }))))
+        ? h("div", { class: "dt-grid" }, recent.map((l) => {
+          const k = model.byId.get(l.knowledge_id);
+          const t = model.byId.get(l.target_id);
+          return h("div", { class: "dt-card" }, h("strong", { text: `${k ? k.title : ""} ⇄ ${t ? t.title : ""}` }), h("p", { class: "dt-meta", text: `做法：${l.method}` }), h("p", { class: "dt-meta", text: `接受于 ${fmtDate(l.created_at)}` }));
+        }))
         : h("p", { class: "dt-muted", text: "你还没有接受过连接。到「发现」里看看第一条吧。" })));
-    const shown = review.projects.filter((p) => (!state.scope || p.project_id === state.scope) && !p.readonly);
+    const goals = model.items.filter((i) => i.kind !== "knowledge" && inScope(model, i));
     page.append(h("section", {}, h("h2", { class: "dt-section-title", text: "各个项目的下一步" }),
-      shown.length
-        ? h("div", { class: "dt-grid" }, shown.map((p) => h("div", { class: "dt-card" }, h("strong", { text: p.name }),
-          p.next_steps ? h("p", { class: "dt-text", text: p.next_steps }) : h("p", { class: "dt-muted", text: "还没有写下一步。" }),
-          h("a", { text: "去项目页修改", attrs: { href: `#projects/${enc(p.project_id)}` } }))))
-        : emptyState("还没有项目", "导入一些对话后，它们会按对话分成项目，出现在这里。")));
+      goals.length
+        ? h("div", { class: "dt-grid" }, goals.map((p) => h("div", { class: "dt-card" }, h("strong", { text: p.title }),
+          p.next_step ? h("p", { class: "dt-text", text: p.next_step }) : h("p", { class: "dt-muted", text: "还没有写下一步。" }),
+          h("a", { text: "去项目页修改", attrs: { href: `#project/${enc(p.item_id)}` } }))))
+        : emptyState("还没有项目", "对话整理好以后，项目会出现在这里。")));
     mainEl.replaceChildren(page);
   }
 
   // ---- records that are not organized yet ------------------------------------------------
 
-  function recordCard(r) {
-    return h("div", { class: "dt-card" },
-      h("div", { class: "dt-row" }, h("strong", { text: r.project_name || "" })),
-      h("p", { class: "dt-quote", text: r.quote }), provenanceLine(r));
+  function episodeCard(e) {
+    return h("div", { class: "dt-card" }, h("p", { class: "dt-quote", text: e.content }), provenanceLine(e));
   }
 
   async function viewPending(token) {
-    const data = await api("/api/pending");
+    const [episodes, run] = await Promise.all([api("/episodes?organized=false&limit=1000"), api("/dream/status")]);
     if (stale(token)) return;
     const results = h("div", { class: "dt-grid", attrs: { "aria-live": "polite" } });
     const input = h("input", { attrs: { type: "search", placeholder: "搜索原话，例如一个词", "aria-label": "搜索原话", autocomplete: "off" } });
@@ -706,194 +915,168 @@
         const q = input.value.trim();
         if (!q) { results.replaceChildren(); return; }
         try {
-          const res = await api(`/api/records/search?q=${enc(q)}`);
+          const res = await api(`/search?q=${enc(q)}`);
           if (stale(token) || input.value.trim() !== q) return;
-          results.replaceChildren(...(res.records.length ? res.records.map(recordCard) : [h("p", { class: "dt-muted", text: "没有找到包含这个词的原话。" })]));
+          const cards = [...res.episodes.map(episodeCard), ...res.items.map((i) => itemCard(i))];
+          results.replaceChildren(...(cards.length ? cards : [h("p", { class: "dt-muted", text: "没有找到包含这个词的原话。" })]));
         } catch (err) { results.replaceChildren(h("p", { class: "dt-error", text: err.message })); }
       }, 250);
     });
-    const why = data.model_available
-      ? "这些记录已经收好，等下一次整理时会被归纳成知识和灵感。"
-      : "这台电脑上暂时没有找到可用的整理工具（Claude Code 或 Codex 命令行），所以还不能自动归纳。不影响你查看和搜索原话。";
-    const groups = data.groups.map((g) => h("section", { class: "dt-card dt-pending-group" },
-      h("div", { class: "dt-row" }, h("strong", { text: g.project_name }), h("span", { class: "dt-meta", text: `${g.count} 条还没整理` + (g.readonly ? " · 还没归入项目，只能查看" : "") })),
-      h("ul", { class: "dt-pending-list" }, g.records.map((r) => h("li", {}, h("span", { text: r.quote }), provenanceLine(r)))),
-      g.count > g.records.length ? h("p", { class: "dt-meta", text: `还有 ${g.count - g.records.length} 条，可以在记忆库里翻看。` }) : null));
+    const st = state.status;
+    const ms = (st && st.model_status) || run.model_status || {};
+    const why = ms.available
+      ? "这些记录已经收好，整理后会归纳成知识、项目和灵感。"
+      : `${ms.reason || "暂时没有可用的整理工具"}。不影响你查看和搜索原话。`;
+    const byTitle = new Map();
+    for (const e of episodes) {
+      const key = e.title || e.session_id;
+      if (!byTitle.has(key)) byTitle.set(key, []);
+      byTitle.get(key).push(e);
+    }
+    const note = h("p", { class: "dt-meta", attrs: { "aria-live": "polite" } });
+    const run1 = h("button", { class: "dt-btn", text: "现在整理一次", attrs: { type: "button" } });
+    run1.addEventListener("click", async () => {
+      run1.disabled = true;
+      note.textContent = "食梦貘正在整理…";
+      try {
+        const res = await organizeNow();
+        if (res && res.status === "succeeded") { toast("整理好了"); await render(); return; }
+        note.textContent = (res && res.error) || "暂时无法整理，原话仍然可以搜索。";
+      } catch (err) { note.textContent = err.message; }
+      run1.disabled = false;
+    });
+    const groups = [...byTitle.entries()].map(([title, list]) => h("section", { class: "dt-card dt-pending-group" },
+      h("div", { class: "dt-row" }, h("strong", { text: title }), h("span", { class: "dt-meta", text: `${list.length} 条还没整理` })),
+      h("ul", { class: "dt-pending-list" }, list.map((e) => h("li", {}, h("span", { text: e.content }), provenanceLine(e))))));
     mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "哪些记录还没整理" }),
-      h("p", { class: "dt-lede", text: data.total ? `一共 ${data.total} 条。${why}` : "所有记录都整理过了。" }),
+      h("p", { class: "dt-lede", text: episodes.length ? `一共 ${episodes.length} 条。${why}` : "所有记录都整理过了。" }),
+      episodes.length ? h("div", { class: "dt-row" }, run1, note) : null,
       h("div", { class: "dt-starbar" }, input), results,
-      data.total ? h("div", { class: "dt-grid" }, groups) : emptyState("没有待整理的记录", "新导入的对话会先出现在这里。")));
+      episodes.length ? h("div", { class: "dt-grid" }, groups) : emptyState("没有待整理的记录", "新导入的对话会先出现在这里。")));
   }
 
-  const goProject = (pid) => { location.hash = `#projects/${enc(pid)}`; };
+  // ---- discover ---------------------------------------------------------------------------
 
-  function discoveryDetail(data, hooks) {
-    const link = data.discovery;
-    const box = h("div", { class: "dt-page" });
-    const mapHost = h("div", { class: "dt-mini-host" });
-    const note = h("div", { attrs: { "aria-live": "polite" } });
-    const actions = h("div", { class: "dt-actions" });
-    const target = link.target_project_id || link.b.project_id;
-    const drawMap = (graph, marked) => {
-      mapHost.replaceChildren(createStarMap({ nodes: graph.nodes, edges: graph.edges, mini: true, marked: new Set(marked) }).el);
-    };
-    drawMap(data.graph, [link.a.gid, link.b.gid]);
-    const done = (text) => { actions.replaceChildren(); note.replaceChildren(h("p", { class: "dt-success", text }), hooks.next ? h("button", { class: "dt-btn", text: "看下一条", attrs: { type: "button" }, on: { click: hooks.next } }) : null); };
-    const decide = async (which) => {
-      for (const b of actions.querySelectorAll("button")) b.disabled = true;
-      let res;
-      try {
-        res = await api(`/api/discoveries/${enc(link.link_id)}/${which}`, { method: "POST", body: {} });
-      } catch (err) {
-        for (const b of actions.querySelectorAll("button")) b.disabled = false;
-        toast(err.message, true);
-        return;
-      }
-      hooks.decided(link, which);
-      if (which === "confirm") {
-        toast("已接受，带你去看看这个项目");
-        hooks.accepted(res.target_project_id || target);
-      } else {
-        done("已忽略，这条发现之后不会再出现。");
-        toast("已忽略");
-      }
-    };
-    if (link.status === "suggested") {
-      actions.append(
-        h("button", { class: "dt-btn primary", text: "接受", attrs: { type: "button" }, on: { click: () => decide("confirm") } }),
-        h("button", { class: "dt-btn", text: "忽略", attrs: { type: "button" }, on: { click: () => decide("ignore") } }));
-    } else if (link.status === "confirmed") {
-      note.append(h("p", { class: "dt-success", text: "这条连接你已经接受过了。" }),
-        h("button", { class: "dt-btn", text: "去项目里看看", attrs: { type: "button" }, on: { click: () => hooks.accepted(target) } }));
-    } else {
-      note.append(h("p", { class: "dt-success", text: "这条发现已被忽略。" }));
-    }
-    const first = link.method_gid && link.method_gid === link.b.gid ? [link.b, link.a] : [link.a, link.b];
-    box.append(mapHost, h("p", { class: "dt-reason", text: link.reason }),
-      h("div", { class: "dt-pair" }, first.map((sd) => quoteCard(sd, { method: true }))), actions, note);
-    return box;
+  async function findSuggestion(model, id) {
+    const hit = model.pending.find((s) => s.suggestion_id === id) || model.accepted.find((s) => s.suggestion_id === id);
+    if (hit) return hit;
+    return (await api("/suggestions?status=dismissed")).find((s) => s.suggestion_id === id) || null;
   }
 
   async function viewDiscover(token) {
-    const data = await api("/api/discoveries" + scopeQuery("?"));
+    const model = await getModel();
     if (stale(token)) return;
-    let list = data.discoveries;
-    let currentId = state.route.sub || null;
+    let list = scopedPending(model);
+    let currentId = state.route.sub ? decodeURIComponent(state.route.sub) : null;
     const listEl = h("div", { class: "dt-list", attrs: { role: "list", "aria-label": "待看的发现" } });
     const pane = h("div", { class: "dt-card dt-detail", attrs: { "aria-live": "polite" } });
     const intro = h("p", { class: "dt-lede" });
-
     const renderList = () => {
       intro.textContent = list.length ? `有 ${list.length} 条发现在等你看看。点开一条，对照两边的原话，再决定要不要接受。` : "这一批都看完了。";
-      listEl.replaceChildren(...list.map((l) => h("div", { attrs: { role: "listitem" } }, discoveryCard(l, (x) => open(x.link_id), l.link_id === currentId))));
-    };
-    const hooks = {
-      decided: (link) => { list = list.filter((x) => x.link_id !== link.link_id); },
-      next: null,
+      listEl.replaceChildren(...list.map((s) => h("div", { attrs: { role: "listitem" } }, suggestionCard(s, (x) => open(x.suggestion_id), s.suggestion_id === currentId))));
     };
     const open = async (id) => {
       currentId = id;
       try {
-        const detail = await api(`/api/discoveries/${enc(id)}`);
+        const s = await findSuggestion(model, id);
         if (stale(token)) return;
-        const index = list.findIndex((x) => x.link_id === id);
+        if (!s) { toast("没有找到这条发现", true); return; }
+        const index = list.findIndex((x) => x.suggestion_id === id);
         const following = list[index + 1] || list[index - 1] || null;
-        const local = {
+        const hooks = {
           accepted: (pid) => { closeDrawer(); goProject(pid); },
-          decided: (link, which) => { hooks.decided(link, which); renderList(); },
-          next: () => { closeDrawer(); const target = list.find((x) => following && x.link_id === following.link_id); if (target) open(target.link_id); },
+          dismissed: (x) => { list = list.filter((y) => y.suggestion_id !== x.suggestion_id); renderList(); },
+          next: following ? () => { closeDrawer(); open(following.suggestion_id); } : null,
         };
-        const content = discoveryDetail(detail, local);
-        if (isNarrow()) {
-          openDrawer({ title: "这两段记录可能有关", content, onClose: () => { renderList(); } });
-        } else {
-          pane.replaceChildren(content);
-          renderList();
-        }
+        const content = suggestionDetail(s, model, hooks);
+        if (isNarrow()) openDrawer({ title: "这两段记录可能有关", content });
+        else { pane.replaceChildren(content); renderList(); }
       } catch (err) { toast(err.message, true); }
     };
-
-    if (!list.length) {
-      mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "发现" }), emptyState("暂时没有新的发现", "等你记下更多想法，食梦貘会继续留意，有联系时会第一时间告诉你。")));
+    if (!list.length && !currentId) {
+      mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "关联依据" }), emptyState("暂时没有新的发现", "等你记下更多想法，食梦貘会继续留意，有联系时会第一时间告诉你。")));
       return;
     }
-    mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "发现" }), intro,
+    mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "关联依据" }), intro,
       h("div", { class: "dt-discover" }, listEl, isNarrow() ? null : pane)));
     renderList();
-    if (currentId && list.some((x) => x.link_id === currentId)) open(currentId);
-    else if (!isNarrow()) { currentId = list[0].link_id; open(currentId); }
+    if (currentId) open(currentId);
+    else if (!isNarrow()) { currentId = list[0].suggestion_id; open(currentId); }
   }
 
+  // ---- star map ---------------------------------------------------------------------------
+
+  const haystack = (n) => [n.label, n.item ? [n.item.summary, n.item.method, ...(n.item.evidence || []).map((e) => e.quote)].join(" ") : ""].join(" ").toLowerCase();
+
   async function viewStarmap(token) {
-    const graph = await api("/api/graph");
+    const model = await getModel();
     if (stale(token)) return;
-    if (!graph.nodes.length) { mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "星图" }), emptyState("星图还是空的", "导入一些对话后，这里就会亮起第一批星星。"))); return; }
+    const graph = buildGraph(model, state.scope ? new Set([state.scope]) : null);
+    if (!graph.nodes.length) { mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "图谱" }), emptyState("星图还是空的", "导入并整理对话后，这里就会亮起第一批星星。"))); return; }
     const side = h("aside", { class: "dt-card", attrs: { "aria-live": "polite", "aria-label": "所选内容" } }, h("p", { class: "dt-muted", text: "点一颗星星，看看它背后的原话和连接。" }));
     const hits = h("div", { class: "dt-hits", attrs: { "aria-live": "polite" } });
-    const handlers = { openDiscovery: (id) => { closeDrawer(); location.hash = `#discover/${id}`; } };
-    const show = async (n) => {
-      try {
-        const ref = n.is_hub ? `project:${n.project_id}` : n.node_id;
-        const detail = await api(`/api/graph/nodes/${enc(n.project_id)}/${enc(ref)}`);
-        if (stale(token)) return;
-        const content = nodeDetail(detail, handlers);
-        if (isNarrow()) openDrawer({ title: "这颗星星", content });
-        else side.replaceChildren(content);
-      } catch (err) { toast(err.message, true); }
+    const handlers = { openSuggestion: (id) => { closeDrawer(); location.hash = `#discover/${enc(id)}`; } };
+    const show = (n) => {
+      const content = itemDetail(n, model, handlers);
+      if (isNarrow()) openDrawer({ title: "这颗星星", content });
+      else side.replaceChildren(content);
     };
     const map = createStarMap({ nodes: graph.nodes, edges: graph.edges, onSelect: show });
     const input = h("input", { attrs: { type: "search", placeholder: "搜索关键词，定位星星", "aria-label": "搜索星图", autocomplete: "off" } });
     let found = [];
     let cursor = 0;
-    let timer = null;
-    const runSearch = async () => {
-      const q = input.value.trim();
+    const runSearch = () => {
+      const q = input.value.trim().toLowerCase();
       if (!q) { found = []; map.mark(null); hits.replaceChildren(); return; }
-      try {
-        const res = await api(`/api/graph/search?q=${enc(q)}`);
-        if (stale(token) || input.value.trim() !== q) return;
-        found = res.nodes.filter((n) => map.nodeEls.has(n.id));
-        cursor = 0;
-        map.mark(found.map((n) => n.id));
-        hits.replaceChildren(...(found.length
-          ? found.slice(0, 8).map((n) => h("button", { class: "dt-chip", text: `${n.type_label} · ${n.label}`, attrs: { type: "button" }, on: { click: () => { map.centerOn(n.id); map.select(n.id); } } }))
-          : [h("span", { class: "dt-muted", text: "没有找到相关的星星。" })]));
-        if (found.length) map.centerOn(found[0].id);
-      } catch (err) { toast(err.message, true); }
+      found = graph.nodes.filter((n) => haystack(n).includes(q));
+      cursor = 0;
+      map.mark(found.map((n) => n.id));
+      hits.replaceChildren(...(found.length
+        ? found.slice(0, 8).map((n) => h("button", { class: "dt-chip", text: `${n.type_label} · ${n.label}`, attrs: { type: "button" }, on: { click: () => { map.centerOn(n.id); map.select(n.id); } } }))
+        : [h("span", { class: "dt-muted", text: "没有找到相关的星星。" })]));
+      if (found.length) map.centerOn(found[0].id);
     };
-    input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(runSearch, 250); });
+    input.addEventListener("input", runSearch);
     input.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" && found.length) { ev.preventDefault(); cursor = (cursor + 1) % found.length; map.centerOn(found[cursor].id); }
     });
-    const c = graph.counts;
+    const count = (type) => graph.nodes.filter((n) => n.type === type && !n.virtual).length;
     mainEl.replaceChildren(h("div", { class: "dt-page" },
-      h("h1", { text: "星图" }),
-      h("p", { class: "dt-lede", text: `${c.projects} 个项目、${c.knowledge + c.inspiration + c.project} 条记忆连成的星图。拖动可以平移，滚轮或双指缩放，点一颗星星看详情。` }),
+      h("h1", { text: "图谱" }),
+      h("p", { class: "dt-lede", text: `${count("project")} 个项目、${count("knowledge")} 条知识、${count("inspiration")} 条灵感连成的星图。拖动可以平移，滚轮或双指缩放，点一颗星星看详情。` }),
       h("div", { class: "dt-starbar" }, input), hits,
-      h("div", { class: "dt-star-layout" }, h("div", { class: "dt-starwrap" }, map.el), side)));
+      h("div", { class: "dt-star-layout" }, h("div", { class: "dt-starwrap" }, map.el, map.el.legend || null), side)));
+    const focus = state.route.sub ? decodeURIComponent(state.route.sub) : "";
+    if (focus && graph.nodes.some((n) => n.id === focus)) { map.centerOn(focus); map.select(focus); }
   }
 
+  // ---- library ----------------------------------------------------------------------------
+
   async function viewLibrary(token) {
+    const model = await getModel();
+    if (stale(token)) return;
     const filters = { type: "", project: state.scope, q: "" };
     const results = h("div", { class: "dt-grid", attrs: { "aria-live": "polite" } });
     const count = h("p", { class: "dt-meta" });
     const chips = h("div", { class: "dt-row", attrs: { role: "group", "aria-label": "按类型筛选" } });
     const select = h("select", { attrs: { "aria-label": "按项目筛选" } },
       h("option", { text: "全部项目", attrs: { value: "" } }),
-      ...state.overview.map((p) => h("option", { text: p.name, attrs: { value: p.project_id, selected: p.project_id === filters.project } })));
+      ...[...model.groups.values()].map((g) => h("option", { text: g.label, attrs: { value: g.key, selected: g.key === filters.project } })));
     const input = h("input", { attrs: { type: "search", placeholder: "在记忆里搜索", "aria-label": "搜索记忆库", autocomplete: "off" } });
-    const drawChips = () => chips.replaceChildren(...[["", "全部"], ...TYPES.map(([v, l]) => [v, l])].map(([v, l]) =>
+    const typeOf = (item) => KINDS[item.kind][0];
+    const drawChips = () => chips.replaceChildren(...[["", "全部"], ...TYPES].map(([v, l]) =>
       h("button", { class: "dt-chip", text: l, attrs: { type: "button", "aria-pressed": String(filters.type === v) }, on: { click: () => { filters.type = v; drawChips(); load(); } } })));
     let seq = 0;
     const load = async () => {
       const mine = ++seq;
-      const qs = new URLSearchParams();
-      for (const [k, v] of Object.entries(filters)) if (v) qs.set(k, v);
       try {
-        const data = await api("/api/library?" + qs.toString());
+        const res = filters.q ? await api(`/search?q=${enc(filters.q)}`) : { items: model.items, episodes: [] };
         if (stale(token) || mine !== seq) return;
-        count.textContent = `共 ${data.total} 条`;
-        results.replaceChildren(...(data.items.length ? data.items.map(libraryCard) : [emptyState("没有找到相关的记忆", "换个关键词，或者放宽筛选条件试试。")]));
+        const items = res.items.filter((i) => (!filters.type || typeOf(i) === filters.type) && (!filters.project || groupKey(i) === filters.project));
+        count.textContent = `共 ${items.length} 条`;
+        const cards = items.map((i) => itemCard(i));
+        if (filters.q && !filters.type && !filters.project) cards.push(...res.episodes.map(episodeCard));
+        results.replaceChildren(...(cards.length ? cards : [emptyState("没有找到相关的记忆", "换个关键词，或者放宽筛选条件试试。")]));
       } catch (err) { count.textContent = ""; results.replaceChildren(h("p", { class: "dt-error", text: err.message })); }
     };
     let timer = null;
@@ -901,131 +1084,118 @@
     select.addEventListener("change", () => { filters.project = select.value; load(); });
     drawChips();
     mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "记忆库" }),
-      h("p", { class: "dt-lede", text: "你所有的知识和灵感都在这里，可以按类型、项目和关键词翻找。" }),
+      h("p", { class: "dt-lede", text: "你所有的知识、项目和灵感都在这里，可以按类型、项目和关键词翻找。" }),
       degradedBanner(),
       h("div", { class: "dt-filters" }, chips, select, input), count, results));
     await load();
   }
 
-  function stepsEditor(p, onSaved, placeholder) {
-    const area = h("textarea", { class: "dt-steps", attrs: { id: `steps-${p.project_id}`, maxlength: 2000, rows: 4, placeholder: placeholder || "接下来想做什么？写在这里，下次回来还在。" } });
-    area.value = p.next_steps || "";
-    const status = h("span", { class: "dt-meta", attrs: { "aria-live": "polite" }, text: p.next_steps_updated_at ? `上次保存：${fmtDate(p.next_steps_updated_at)}` : "" });
+  // ---- projects and next steps ------------------------------------------------------------------
+
+  function stepsEditor(item, placeholder) {
+    const id = item.item_id;
+    const area = h("textarea", { class: "dt-steps", attrs: { id: `steps-${id}`, maxlength: 2000, rows: 4, placeholder: placeholder || "接下来想做什么？写在这里，下次回来还在。" } });
+    area.value = item.next_step || "";
+    const status = h("span", { class: "dt-meta", attrs: { "aria-live": "polite" }, text: item.updated_at && item.next_step ? `上次保存：${fmtDate(item.updated_at)}` : "" });
     const save = h("button", { class: "dt-btn primary", text: "保存", attrs: { type: "button" } });
     save.addEventListener("click", async () => {
       save.disabled = true;
       try {
-        const res = await api(`/api/projects/${enc(p.project_id)}/next-steps`, { method: "POST", body: { next_steps: area.value } });
-        area.value = res.next_steps;
+        const res = await api(`/projects/${enc(id)}`, { method: "PATCH", body: { next_step: area.value } });
+        area.value = res.next_step;
+        invalidate();
         status.textContent = "已保存";
         toast("「下一步」已保存");
-        if (onSaved) onSaved(res);
       } catch (err) { status.textContent = err.message; toast(err.message, true); }
       save.disabled = false;
     });
-    return h("div", {}, h("label", { class: "dt-label", text: "下一步", attrs: { for: `steps-${p.project_id}` } }), area, h("div", { class: "dt-row" }, save, status));
-  }
-
-  function projectCard(p, onSaved) {
-    return h("article", { class: "dt-card" },
-      h("h2", { text: p.name }),
-      h("p", { class: "dt-meta", text: `知识 ${p.counts.knowledge} · 灵感 ${p.counts.inspiration} · 项目记录 ${p.counts.project}` }),
-      h("p", { class: "dt-meta", text: `已接受的连接 ${p.confirmed_links} 条，其中带来跨项目复用 ${p.reused_links} 次` + (p.pending ? ` · ${p.pending} 条发现待看` : "") }),
-      h("p", {}, h("a", { text: "打开这个项目", attrs: { href: `#projects/${enc(p.project_id)}` } })),
-      p.readonly ? h("p", { class: "dt-meta", text: "这些记录还没有归入项目，只能查看。" }) : stepsEditor(p, onSaved));
+    return h("div", {}, h("label", { class: "dt-label", text: "下一步", attrs: { for: `steps-${id}` } }), area, h("div", { class: "dt-row" }, save, status));
   }
 
   async function viewProjects(token) {
-    const data = await api("/api/projects-overview");
+    const model = await getModel();
     if (stale(token)) return;
-    state.overview = data.projects;
+    const goals = model.items.filter((i) => i.kind !== "knowledge" && inScope(model, i));
     mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "项目" }),
       h("p", { class: "dt-lede", text: "每个项目留一句「下一步」，回来时一眼就知道从哪里接着做。" }),
-      data.projects.length ? h("div", { class: "dt-grid" }, data.projects.map((p) => projectCard(p))) : emptyState("还没有项目", "导入一些对话后，它们会按对话分成项目，出现在这里。")));
+      goals.length
+        ? h("div", { class: "dt-grid" }, goals.map((p) => h("article", { class: "dt-card" },
+          h("div", { class: "dt-row" }, kindBadge(p), h("h2", { text: p.title })),
+          h("p", { class: "dt-meta", text: `已接受的做法 ${model.links.filter((l) => l.target_id === p.item_id).length} 条` }),
+          h("p", {}, h("a", { text: "打开这个项目", attrs: { href: `#project/${enc(p.item_id)}` } })),
+          stepsEditor(p))))
+        : emptyState("还没有项目", "对话整理好以后，项目会出现在这里。")));
   }
 
-  /** One project: the methods it received, its persistent next steps, and recent memories. */
-  async function viewProjectPage(token, pid) {
-    const data = await api(`/api/project-view/${enc(pid)}`);
+  /** One project: the methods it received, its persistent next step, and what is waiting for a decision. */
+  async function viewProjectPage(token, id) {
+    const [p, model] = await Promise.all([api(`/projects/${enc(id)}`), getModel()]);
     if (stale(token)) return;
-    const p = data.project;
-    const attached = data.attached.map((a) => {
-      const other = a.counterpart;
-      return h("article", { class: "dt-card dt-suggest" },
-        h("p", { class: "dt-reason", text: a.reason }),
-        h("div", { class: "dt-row" }, typeBadge(other.type, other.type_label), h("strong", { text: `来自「${other.project_name}」` })),
-        a.method_text && a.from_other ? h("p", { class: "dt-method", text: `接过来的做法：${a.method_text}` }) : null,
-        h("p", { class: "dt-quote", text: other.quote || other.text }),
-        provenanceLine(other),
-        h("p", { class: "dt-meta", text: `接受于 ${fmtDate(a.decided_at)}` }));
-    });
-    const hint = data.attached.find((a) => a.method_text && a.from_other);
-    const memories = data.memories.map((m) => h("div", { class: "dt-card" },
-      h("div", { class: "dt-row" }, typeBadge(m.type, m.type_label), h("span", { class: "dt-meta", text: fmtDate(m.time) + (m.raw ? " · 原话" : "") })),
-      h("p", { class: "dt-text", text: m.text })));
+    const attached = p.linked_knowledge.map((k) => h("article", { class: "dt-card dt-suggest" },
+      h("div", { class: "dt-row" }, kindBadge(k), h("strong", { text: `来自「${k.title}」` })),
+      h("p", { class: "dt-method", text: `接过来的做法：${k.link_method}` }),
+      ...(k.evidence || []).slice(0, 2).flatMap(evidenceBlock)));
+    const hint = p.linked_knowledge.find((k) => k.link_method);
+    const waiting = model.pending.filter((s) => s.target_id === id);
     mainEl.replaceChildren(h("div", { class: "dt-page" },
       h("p", {}, h("a", { text: "← 所有项目", attrs: { href: "#projects" } })),
-      h("h1", { text: p.name }),
-      h("p", { class: "dt-lede", text: `知识 ${p.counts.knowledge} · 灵感 ${p.counts.inspiration} · 已接受的连接 ${p.confirmed_links} 条` }),
+      h("div", { class: "dt-row" }, kindBadge(p), h("h1", { text: p.title })),
+      p.summary && p.summary !== p.title ? h("p", { class: "dt-lede", text: p.summary }) : null,
+      ...(p.evidence || []).slice(0, 2).flatMap(evidenceBlock),
       h("section", {}, h("h2", { class: "dt-section-title", text: "接过来的做法" }),
-        attached.length ? h("div", { class: "dt-attached", attrs: { id: "dt-attached" } }, attached) : h("p", { class: "dt-muted", text: "还没有从别的项目接过来的做法。到「发现」里看看有没有可以接受的。" })),
+        attached.length ? h("div", { class: "dt-attached", attrs: { id: "dt-attached" } }, attached) : h("p", { class: "dt-muted", text: "还没有接过来的做法。到「发现」里看看有没有可以接受的。" })),
       h("section", { class: "dt-card" }, h("h2", { class: "dt-section-title", text: "下一步" }),
-        stepsEditor(p, null, hint ? `例如：把「${hint.method_text.slice(0, 24)}」试到这里` : undefined)),
-      h("section", {}, h("h2", { class: "dt-section-title", text: "最近的记录" }),
-        memories.length ? h("div", { class: "dt-grid" }, memories) : h("p", { class: "dt-muted", text: "这个项目里还没有记录。" }))));
+        stepsEditor(p, hint ? `例如：把「${hint.link_method.slice(0, 24)}」试到这里` : undefined)),
+      waiting.length ? h("section", {}, h("h2", { class: "dt-section-title", text: "等你看看的发现" }),
+        h("div", { class: "dt-grid" }, waiting.map((s) => suggestionCard(s, (x) => { location.hash = `#discover/${enc(x.suggestion_id)}`; })))) : null));
   }
 
-  function reviewStory(r, yearBox) {
-    const c = r.counts;
-    const total = c.knowledge + c.inspiration + c.project;
-    if (!total && !r.links.confirmed) return emptyState("这里还很安静", "等你记下第一批想法，回顾页会把它们的故事慢慢讲给你听。");
-    const story = h("div", { class: "dt-story" });
-    const span = r.span.first_at
-      ? `从 ${fmtDate(r.span.first_at)} 到 ${fmtDate(r.span.last_at)}，一共 ${r.span.days} 天。`
-      : "";
-    story.append(h("section", {}, h("h2", { text: "这段日子" }),
-      h("p", { text: `${span}你在 ${c.projects} 个项目里，留下了 ${c.knowledge} 条知识和 ${c.inspiration} 条灵感。` })));
-    const reuse = r.links.cross_project;
-    story.append(h("section", {}, h("h2", { text: "悄悄长出的联系" }),
-      h("p", { text: r.links.confirmed ? `你接受了 ${r.links.confirmed} 条连接。` : "你还没有接受过连接。" }),
-      reuse ? h("p", { text: `其中 ${reuse} 次，是把一个项目里学到的东西，带进了另一个项目。` }) : null,
-      r.links.pending ? h("p", { text: `还有 ${r.links.pending} 条发现在等你看看。` }) : null,
-      r.links.pending ? h("a", { text: "去看看", attrs: { href: "#discover" } }) : null));
-    story.append(h("section", {}, h("h2", { text: "正在做的事" }),
-      h("div", { class: "dt-grid" }, r.projects.map((p) => h("div", { class: "dt-card" }, h("strong", { text: p.name }),
-        p.next_steps ? h("p", { class: "dt-text", text: p.next_steps }) : h("p", { class: "dt-muted", text: "还没有写下一步。" }))))));
-    if (r.milestones.length) {
-      story.append(h("section", {}, h("h2", { text: "一路走来" }),
-        h("ul", { class: "dt-milestones" }, r.milestones.map((m) => h("li", {}, h("span", { text: m.text }), h("div", { class: "dt-meta", text: fmtDate(m.at) }))))));
-    }
-    story.append(h("section", {}, h("h2", { text: "年度报告" }),
-      h("p", { text: "想看的话再点开，不看也完全没关系。" }), yearBox));
-    return story;
-  }
+  // ---- review -----------------------------------------------------------------------------------
 
   async function viewReview(token) {
-    const r = await api("/api/review");
+    const [stats, model] = await Promise.all([api("/review/stats"), getModel()]);
     if (stale(token)) return;
+    const total = stats.knowledge_count + stats.project_count + stats.idea_count;
+    if (!total && !stats.episode_count) {
+      mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "回顾" }), emptyState("这里还很安静", "等你导入第一批对话，回顾页会把它们的故事慢慢讲给你听。")));
+      return;
+    }
+    const goals = model.items.filter((i) => i.kind !== "knowledge");
     const yearBox = h("div", { attrs: { "aria-live": "polite" } });
     const button = h("button", { class: "dt-btn", text: "看看年度报告（可选）", attrs: { type: "button", "aria-expanded": "false" } });
     button.addEventListener("click", () => {
       const open = button.getAttribute("aria-expanded") === "true";
       button.setAttribute("aria-expanded", String(!open));
       if (open) { yearBox.replaceChildren(); return; }
-      yearBox.replaceChildren(r.yearly
-        ? h("p", { text: `${r.yearly.year} 年，你新记下了 ${r.yearly.memories_added} 条记忆，接受了 ${r.yearly.links_confirmed} 条连接。` })
-        : h("p", { class: "dt-muted", text: "还没有足够的记录，年度报告即将推出。" }));
+      const year = new Date().getFullYear();
+      const mine = model.items.filter((i) => new Date(i.created_at).getFullYear() === year).length;
+      yearBox.replaceChildren(h("p", { text: `${year} 年，你新记下了 ${mine} 条整理过的记忆，接受了 ${stats.accepted_suggestions} 条连接。` }));
     });
-    const wrap = h("div", {}, button, yearBox);
     mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "回顾" }),
-      h("p", { class: "dt-lede", text: "慢慢翻一翻，你一路都做了些什么。" }), reviewStory(r, wrap)));
+      h("p", { class: "dt-lede", text: "慢慢翻一翻，你一路都做了些什么。" }),
+      h("div", { class: "dt-story" },
+        h("section", {}, h("h2", { text: "这段日子" }),
+          h("p", { text: `你导入了 ${stats.sessions} 段对话、${stats.episode_count} 条原话，其中 ${stats.organized_count} 条已经整理，${stats.unorganized_count} 条还没整理。` }),
+          h("p", { text: `整理出 ${stats.knowledge_count} 条知识、${stats.project_count} 个项目和 ${stats.idea_count} 条灵感。` }),
+          stats.unorganized_count ? h("a", { text: "看看哪些记录还没整理", attrs: { href: "#pending" } }) : null),
+        h("section", {}, h("h2", { text: "悄悄长出的联系" }),
+          h("p", { text: stats.accepted_suggestions ? `你接受了 ${stats.accepted_suggestions} 条连接。` : "你还没有接受过连接。" }),
+          stats.dismissed_suggestions ? h("p", { text: `忽略了 ${stats.dismissed_suggestions} 条。` }) : null,
+          stats.pending_suggestions ? h("p", { text: `还有 ${stats.pending_suggestions} 条发现在等你看看。` }) : null,
+          stats.pending_suggestions ? h("a", { text: "去看看", attrs: { href: "#discover" } }) : null),
+        h("section", {}, h("h2", { text: "正在做的事" }),
+          goals.length
+            ? h("div", { class: "dt-grid" }, goals.map((p) => h("div", { class: "dt-card" }, h("strong", { text: p.title }),
+              p.next_step ? h("p", { class: "dt-text", text: p.next_step }) : h("p", { class: "dt-muted", text: "还没有写下一步。" }))))
+            : h("p", { class: "dt-muted", text: "还没有项目。" })),
+        h("section", {}, h("h2", { text: "年度报告" }), h("p", { text: "想看的话再点开，不看也完全没关系。" }), h("div", {}, button, yearBox)))));
   }
 
   async function viewAdmin(token) {
-    if (isSample()) {
+    if (isDemo()) {
       mainEl.replaceChildren(h("div", { class: "dt-page" }, h("h1", { text: "高级管理" }),
         h("p", { class: "dt-lede", text: "示例模式里不提供高级管理，免得把示例和你的真实记忆混在一起。" }),
-        h("button", { class: "dt-btn primary", text: "回到我的记忆", attrs: { type: "button" }, on: { click: () => leaveSample() } })));
+        h("button", { class: "dt-btn primary", text: "回到我的记忆", attrs: { type: "button" }, on: { click: () => switchMode("personal") } })));
       return;
     }
     const host = h("div", { class: "dt-admin" });
@@ -1043,41 +1213,28 @@
   function parseRoute() {
     const raw = location.hash.replace(/^#/, "");
     const [view, ...rest] = raw.split("/");
-    return { view: VIEWS[view] ? view : "home", sub: rest.join("/") };
+    return { view: VIEWS[view] || view === "project" ? view : "home", sub: rest.join("/") };
   }
 
   function renderNav() {
-    document.getElementById("dt-nav").replaceChildren(...NAV.filter(([id]) => !(isSample() && id === "admin")).map(([id, label]) =>
-      h("a", { class: id === "admin" ? "secondary" : "", text: label, attrs: { href: `#${id}`, "aria-current": state.route.view === id ? "page" : null } })));
+    const current = state.route.view === "project" ? "projects" : state.route.view;
+    document.getElementById("dt-nav").replaceChildren(...NAV.filter(([id]) => !(isDemo() && id === "admin")).map(([id, label]) =>
+      h("a", { class: id === "admin" ? "secondary" : "", text: label, attrs: { href: `#${id}`, "aria-current": current === id ? "page" : null } })));
   }
 
   function renderModeBar() {
     const bar = document.getElementById("dt-modebar");
-    if (isSample()) {
+    if (isDemo()) {
       bar.replaceChildren(h("div", { class: "dt-mode sample" },
-        h("strong", { text: SAMPLE_BANNER }),
-        h("button", { class: "dt-btn small", text: "回到我的记忆", attrs: { type: "button" }, on: { click: () => leaveSample() } })));
+        h("strong", { text: DEMO_BANNER }),
+        h("span", { class: "dt-row" },
+          h("button", { class: "dt-btn small", text: "重置示例", attrs: { type: "button" }, on: { click: () => switchMode("demo", true) } }),
+          h("button", { class: "dt-btn small", text: "回到我的记忆", attrs: { type: "button" }, on: { click: () => switchMode("personal") } }))));
       return;
     }
-    const st = state.status;
     bar.replaceChildren(h("div", { class: "dt-mode personal" },
       h("strong", { text: "我的记忆" }),
-      st && st.sample_exists
-        ? h("button", { class: "dt-btn small", text: "看看示例", attrs: { type: "button" }, on: { click: () => startSample() } })
-        : h("button", { class: "dt-btn small", text: "试用示例", attrs: { type: "button" }, on: { click: () => startSample() } })));
-  }
-
-  function setMode(mode) {
-    state.mode = mode === "sample" ? "sample" : "personal";
-    try { sessionStorage.setItem(MODE_KEY, state.mode); } catch (err) { /* private mode */ }
-    state.scope = "";
-  }
-
-  async function leaveSample() {
-    setMode("personal");
-    await refreshShell();
-    location.hash = "#home";
-    await render();
+      h("button", { class: "dt-btn small", text: "试用示例", attrs: { type: "button" }, on: { click: () => switchMode("demo") } })));
   }
 
   async function render() {
@@ -1089,8 +1246,8 @@
     renderModeBar();
     mainEl.replaceChildren(h("p", { class: "dt-muted", text: "正在载入…" }));
     try {
-      if (state.route.view === "projects" && state.route.sub) await viewProjectPage(token, decodeURIComponent(state.route.sub));
-      else await VIEWS[state.route.view](token);
+      if (state.route.view === "project" && state.route.sub) await viewProjectPage(token, decodeURIComponent(state.route.sub));
+      else await (VIEWS[state.route.view] || viewHome)(token);
     } catch (err) {
       if (!stale(token)) mainEl.replaceChildren(h("section", { class: "dt-card" }, h("p", { class: "dt-error", text: err.message })));
     }
@@ -1099,24 +1256,23 @@
   /** Reload what the header depends on: which space, what it holds, which projects exist. */
   async function refreshShell() {
     const select = document.getElementById("dt-project");
-    try { state.status = await api("/api/status"); } catch (err) { state.status = null; }
-    try {
-      state.overview = (await api("/api/projects-overview")).projects;
-    } catch (err) { state.overview = []; }
-    let remembered = "";
-    try { remembered = sessionStorage.getItem("dreamtapir.scope") || ""; } catch (err) { /* private mode */ }
-    if (!state.scope) state.scope = state.overview.some((p) => p.project_id === remembered) ? remembered : "";
-    if (!state.overview.some((p) => p.project_id === state.scope)) state.scope = "";
+    try { state.status = await api("/workspace/status"); } catch (err) { state.status = null; }
+    let groups = [];
+    if (state.status && !state.status.is_empty) {
+      try { groups = [...(await getModel()).groups.values()]; } catch (err) { groups = []; }
+    }
+    if (!groups.some((g) => g.key === state.scope)) state.scope = "";
     select.replaceChildren(h("option", { text: "全部项目", attrs: { value: "" } }),
-      ...state.overview.map((p) => h("option", { text: p.name, attrs: { value: p.project_id, selected: p.project_id === state.scope } })));
+      ...groups.map((g) => h("option", { text: g.label, attrs: { value: g.key, selected: g.key === state.scope } })));
+    renderNav();
     renderModeBar();
   }
 
   function setupTheme() {
     const select = document.getElementById("dt-theme");
-    let theme = "almanac";
+    let theme = "sakura-paper";
     try { theme = localStorage.getItem("dreamtapir.theme") || theme; } catch (err) { /* private mode */ }
-    if (!THEMES.some(([id]) => id === theme)) theme = "almanac";
+    if (!THEMES.some(([id]) => id === theme)) theme = "sakura-paper";
     document.documentElement.setAttribute("data-theme", theme);
     select.replaceChildren(...THEMES.map(([id, label]) => h("option", { text: label, attrs: { value: id, selected: id === theme } })));
     select.addEventListener("change", () => {
@@ -1128,18 +1284,16 @@
   async function start() {
     mainEl = document.getElementById("main");
     setupTheme();
-    try { state.mode = sessionStorage.getItem(MODE_KEY) === "sample" ? "sample" : "personal"; } catch (err) { state.mode = "personal"; }
     await refreshShell();
     document.getElementById("dt-project").addEventListener("change", (ev) => {
       state.scope = ev.target.value;
-      try { sessionStorage.setItem("dreamtapir.scope", state.scope); } catch (err) { /* private mode */ }
       render();
     });
     window.addEventListener("hashchange", render);
     await render();
   }
 
-  globalThis.DreamTapirUI = { layoutNodes, createStarMap, quoteCard, discoveryCard, nodeDetail, libraryCard, reviewStory, projectCard, discoveryDetail, fmtDate, provenanceLine };
+  globalThis.DreamTapirUI = { layoutNodes, createStarMap, buildGraph, itemCard, suggestionCard, fmtDate, provenanceLine };
   if (typeof document !== "undefined" && document.getElementById && document.getElementById("main")) {
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
   }

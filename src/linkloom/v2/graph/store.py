@@ -1,4 +1,4 @@
-"""Additive ``dt_*`` tables. Created lazily; schema.py and user_version stay untouched."""
+"""Additive ``dtg_*`` tables (Track 1 owns ``dt_*``). Created lazily; schema.py and user_version stay untouched."""
 
 import hashlib
 import json
@@ -10,7 +10,7 @@ from urllib.parse import quote, unquote
 from ..models import now
 
 DDL = (
-    """CREATE TABLE IF NOT EXISTS dt_links (
+    """CREATE TABLE IF NOT EXISTS dtg_links (
         link_id TEXT PRIMARY KEY NOT NULL,
         a_project_id TEXT NOT NULL, a_ref TEXT NOT NULL,
         b_project_id TEXT NOT NULL, b_ref TEXT NOT NULL,
@@ -22,12 +22,12 @@ DDL = (
         UNIQUE(a_project_id, a_ref, b_project_id, b_ref),
         CHECK(a_project_id < b_project_id OR (a_project_id = b_project_id AND a_ref < b_ref))
     )""",
-    "CREATE INDEX IF NOT EXISTS dt_links_status ON dt_links(status)",
-    """CREATE TABLE IF NOT EXISTS dt_project_notes (
+    "CREATE INDEX IF NOT EXISTS dtg_links_status ON dtg_links(status)",
+    """CREATE TABLE IF NOT EXISTS dtg_project_notes (
         project_id TEXT PRIMARY KEY NOT NULL, next_steps TEXT NOT NULL DEFAULT '',
         updated_at TEXT NOT NULL
     )""",
-    """CREATE TABLE IF NOT EXISTS dt_meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS dtg_meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)""",
 )
 NEXT_STEPS_LIMIT = 2000
 NOTE_LIMIT = 500
@@ -63,7 +63,7 @@ def tables_exist(conn: sqlite3.Connection) -> bool:
     return (
         conn.execute(
             "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN "
-            "('dt_links','dt_project_notes','dt_meta')"
+            "('dtg_links','dtg_project_notes','dtg_meta')"
         ).fetchone()[0]
         == 3
     )
@@ -109,7 +109,7 @@ def insert_suggestion(
     """Insert a pending suggestion. An existing pair in any state is never touched."""
     a, b = canonical(a, b)
     cursor = conn.execute(
-        """INSERT OR IGNORE INTO dt_links(link_id,a_project_id,a_ref,b_project_id,b_ref,
+        """INSERT OR IGNORE INTO dtg_links(link_id,a_project_id,a_ref,b_project_id,b_ref,
                relation,reason,score,status,origin,created_at,evidence)
            VALUES(?,?,?,?,?,?,?,?, 'suggested','system',?,?)""",
         (
@@ -127,13 +127,13 @@ def insert_suggestion(
 
 
 def get_link(conn: sqlite3.Connection, link_id: str) -> sqlite3.Row | None:
-    return conn.execute("SELECT * FROM dt_links WHERE link_id=?", (link_id,)).fetchone()
+    return conn.execute("SELECT * FROM dtg_links WHERE link_id=?", (link_id,)).fetchone()
 
 
 def all_links(conn: sqlite3.Connection, status: str | None = None) -> list[sqlite3.Row]:
     if not tables_exist(conn):
         return []
-    sql = "SELECT * FROM dt_links"
+    sql = "SELECT * FROM dtg_links"
     args: tuple = ()
     if status:
         sql += " WHERE status=?"
@@ -158,7 +158,7 @@ def decide(
         if row["status"] != "suggested":
             raise ValueError("这条发现已经处理过了")
         conn.execute(
-            "UPDATE dt_links SET status=?, decided_at=?, note=? WHERE link_id=?",
+            "UPDATE dtg_links SET status=?, decided_at=?, note=? WHERE link_id=?",
             (status, now(), note or None, link_id),
         )
 
@@ -170,7 +170,7 @@ def get_next_steps(conn: sqlite3.Connection, project_id: str) -> tuple[str, str 
     if not tables_exist(conn):
         return "", None
     row = conn.execute(
-        "SELECT next_steps, updated_at FROM dt_project_notes WHERE project_id=?",
+        "SELECT next_steps, updated_at FROM dtg_project_notes WHERE project_id=?",
         (project_id,),
     ).fetchone()
     return (row["next_steps"], row["updated_at"]) if row else ("", None)
@@ -186,7 +186,7 @@ def set_next_steps(conn: sqlite3.Connection, project_id: str, text: object) -> s
     stamp = now()
     with tx(conn):
         conn.execute(
-            """INSERT INTO dt_project_notes(project_id,next_steps,updated_at) VALUES(?,?,?)
+            """INSERT INTO dtg_project_notes(project_id,next_steps,updated_at) VALUES(?,?,?)
                ON CONFLICT(project_id) DO UPDATE SET next_steps=excluded.next_steps,
                    updated_at=excluded.updated_at""",
             (project_id, text, stamp),
@@ -198,13 +198,13 @@ def set_next_steps(conn: sqlite3.Connection, project_id: str, text: object) -> s
 
 
 def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
-    row = conn.execute("SELECT value FROM dt_meta WHERE key=?", (key,)).fetchone()
+    row = conn.execute("SELECT value FROM dtg_meta WHERE key=?", (key,)).fetchone()
     return row["value"] if row else None
 
 
 def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
     conn.execute(
-        "INSERT INTO dt_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        "INSERT INTO dtg_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         (key, value),
     )
 
@@ -215,8 +215,8 @@ def purge_project_data(conn: sqlite3.Connection, project_id: str) -> None:
         return
     with tx(conn):
         conn.execute(
-            "DELETE FROM dt_links WHERE a_project_id=? OR b_project_id=?",
+            "DELETE FROM dtg_links WHERE a_project_id=? OR b_project_id=?",
             (project_id, project_id),
         )
-        conn.execute("DELETE FROM dt_project_notes WHERE project_id=?", (project_id,))
-        conn.execute("DELETE FROM dt_meta WHERE key='suggest_fingerprint'")
+        conn.execute("DELETE FROM dtg_project_notes WHERE project_id=?", (project_id,))
+        conn.execute("DELETE FROM dtg_meta WHERE key='suggest_fingerprint'")

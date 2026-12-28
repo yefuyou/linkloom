@@ -3,7 +3,10 @@
 ``memory_links`` returns the user-confirmed links that touch the bound project,
 with the counterpart's quote, project, session, time and reason. The counterpart
 is returned only while its project is still active and authorized; otherwise
-the whole link is left out. The server reuses #172's project binding, so a
+the whole link is left out. When bound to the Track 1 ``workspace`` project, the
+links are Track 1's own (``dt_links`` joined to ``dt_items`` and their evidence):
+the method comes from the knowledge item, the receiving side is the project or idea.
+The server reuses #172's project binding, so a
 ``project_id`` argument that differs from the bound project is refused there.
 Write tools stay denied because no ``allow_*`` flag is ever passed on.
 """
@@ -25,6 +28,8 @@ from . import store as dt
 
 TOOL = "memory_links"
 MAX_LIMIT = 50
+WORKSPACE = "workspace"  # the project that owns Track 1 product data
+TYPES = {"knowledge": "knowledge", "project": "project", "idea": "inspiration"}
 
 
 class LinkReader(Memory):
@@ -40,6 +45,8 @@ class LinkReader(Memory):
         if limit < 0:
             raise ValueError
         with self.connection() as db:
+            if self.project == WORKSPACE and _has_track1(db):
+                return _workspace_links(db, node_id, limit)
             if node_id is not None and not _owns(db, self.project, node_id):
                 # Foreign and missing ids look the same, so this is no existence oracle.
                 raise retrieval.NodeNotFoundError(
@@ -63,6 +70,70 @@ class LinkReader(Memory):
                     }
                 )
             return {"links": found[: min(limit, MAX_LIMIT)], "total": len(found)}
+
+
+def _has_track1(db: sqlite3.Connection) -> bool:
+    return (
+        db.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' "
+            "AND name IN ('dt_links','dt_items','dt_item_evidence')"
+        ).fetchone()[0]
+        == 3
+    )
+
+
+def _side(db: sqlite3.Connection, item_id: str) -> dict:
+    item = db.execute("SELECT * FROM dt_items WHERE item_id=?", (item_id,)).fetchone()
+    ev = db.execute(
+        """SELECT quote,actor,coalesce(occurred_at,recorded_at) AS at,source,session_id
+           FROM dt_item_evidence i JOIN l2_episodes e ON e.episode_id=i.episode_id
+           WHERE i.item_id=? AND e.project_id=? ORDER BY e.ingest_seq LIMIT 1""",
+        (item_id, WORKSPACE),
+    ).fetchone()
+    return {
+        "project_id": WORKSPACE,
+        "project_name": "个人知识库",
+        "type": TYPES[item["kind"]],
+        "title": item["title"],
+        "text": item["summary"] or item["title"],
+        "method": item["method"] or None,
+        "next_step": item["next_step"] or None,
+        "quote": ev["quote"] if ev else None,
+        "quote_is_original": ev is not None,
+        "quote_session": ev["session_id"] if ev else None,
+        "quote_source": ev["source"] if ev else None,
+        "quote_source_path": None,
+        "quote_speaker": ev["actor"] if ev else None,
+        "quote_time": ev["at"] if ev else None,
+        "node_id": item_id,
+    }
+
+
+def _workspace_links(db: sqlite3.Connection, node_id: str | None, limit: int) -> dict:
+    """Track 1 links. Every id here is a workspace item, so nothing crosses projects."""
+    if node_id is not None and not db.execute(
+        "SELECT 1 FROM dt_items WHERE item_id=?", (node_id,)
+    ).fetchone():
+        raise retrieval.NodeNotFoundError("node_not_found", project_id=WORKSPACE)
+    rows = db.execute(
+        """SELECT l.*, s.reason FROM dt_links l LEFT JOIN dt_suggestions s
+           ON s.suggestion_id=l.suggestion_id ORDER BY l.created_at, l.link_id"""
+    ).fetchall()
+    found = [
+        {
+            "link_id": r["link_id"],
+            "relation": "reuse",
+            "reason": r["reason"] or "手动建立的连接",
+            "method": r["method"],
+            "confirmed_at": r["created_at"],
+            "this_side": _side(db, r["target_id"]),
+            "counterpart": _side(db, r["knowledge_id"]),
+            "counterpart_changed": False,
+        }
+        for r in rows
+        if node_id in (None, r["knowledge_id"], r["target_id"])
+    ]
+    return {"links": found[: min(limit, MAX_LIMIT)], "total": len(found)}
 
 
 def _owns(db: sqlite3.Connection, project: str, node_id: str) -> bool:
