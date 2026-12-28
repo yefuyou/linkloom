@@ -30,3 +30,6 @@ testpaths = ["tests"]
 python_files = ["test_*.py", "*_test.py"]
 pythonpath = ["src", ".", "tests/integration"]
 
+
+[project.scripts]
+linkloom = "linkloom.v2.web.cli:main"

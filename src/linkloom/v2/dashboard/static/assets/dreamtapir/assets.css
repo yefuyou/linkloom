@@ -1,0 +1,10 @@
+/* DreamTapir 视觉素材挂载点。每个姿势是一个独立的透明 PNG，对应一个可替换的路径。
+ * 所有文字与图谱节点都由代码绘制，图片里没有文字。
+ * 想临时换掉某张图，改这里的 url 即可；删掉某行，界面会退回无图占位，不会出现破图图标。 */
+:root {
+  --dt-mascot-image: url("/assets/tapir-mascot-transparent.png");
+  --dt-welcome-image: url("/assets/tapir-welcome-wave.png");
+  --dt-empty-image: url("/assets/tapir-welcome-wave.png");
+  --dt-organizing-image: url("/assets/tapir-dreaming-sleep.png");
+  --dt-discovery-image: url("/assets/tapir-discovery-leap.png");
+}
