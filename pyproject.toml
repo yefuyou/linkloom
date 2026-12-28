@@ -22,7 +22,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "linkloom.ui" = ["router_config.json", "static/*", "demo_data/*.json", "demo_data/mps-001/*.md"]
 "linkloom.v2.coldstart" = ["export_prompt.md"]
-"linkloom.v2.dashboard" = ["static/*"]
+"linkloom.v2.dashboard" = ["static/*", "static/assets/*", "static/assets/*/*"]
 
 [tool.pytest.ini_options]
 # Collect offline tests only; work/ artifacts and manual paid run_graph_* runners are not tests.
