@@ -865,7 +865,10 @@ def test_one_command_runs_offline(entry, tmp_path):
     )
     assert done.returncode == 0, done.stderr
     data = json.loads((tmp_path / "synthetic" / "report.json").read_text(encoding="utf-8"))
-    assert data["metadata"]["retrieval_backend"] == "fallback"
+    # Default backend is ``auto``: ``fallback`` when #157 is absent (the original
+    # #161 branch), ``real-157`` once #157 is integrated into the same tree.
+    expected_backend = "real-157" if (REPO / "src" / "linkloom" / "v2" / "retrieval").is_dir() else "fallback"
+    assert data["metadata"]["retrieval_backend"] == expected_backend
     assert (tmp_path / "synthetic" / "report.md").read_text(encoding="utf-8").startswith("# v2 Dreaming")
 
 
