@@ -22,11 +22,27 @@ import re
 from dataclasses import dataclass, field, replace
 from datetime import date
 
+from ..web.chatgpt import messages
 from .models import ParsedItem, ParseFailure, ParseResult
 
 SECTION_ALIASES: dict[str, tuple[str, ...]] = {
-    "Profile": ("profile", "user profile", "画像", "用户画像", "个人画像", "个人资料", "简介"),
-    "Preferences": ("preferences", "preference", "偏好", "偏好设置", "喜好", "用户偏好"),
+    "Profile": (
+        "profile",
+        "user profile",
+        "画像",
+        "用户画像",
+        "个人画像",
+        "个人资料",
+        "简介",
+    ),
+    "Preferences": (
+        "preferences",
+        "preference",
+        "偏好",
+        "偏好设置",
+        "喜好",
+        "用户偏好",
+    ),
     "Projects": ("projects", "project", "项目", "项目列表", "活跃项目"),
     "Decisions": ("decisions", "decision", "决定", "决策", "决定与决策", "重要决定"),
     "Timeline": ("timeline", "时间线", "时间轴", "大事记"),
@@ -42,14 +58,26 @@ SECTION_KIND: dict[str, str] = {
 }
 UNSORTED = "Unsorted"
 
-_ALIAS_INDEX = {alias: name for name, aliases in SECTION_ALIASES.items() for alias in aliases}
+_ALIAS_INDEX = {
+    alias: name for name, aliases in SECTION_ALIASES.items() for alias in aliases
+}
 _FIELD_ALIASES = {
     "content": ("content", "内容"),
     "time": ("time", "date", "when", "approx time", "时间", "大致时间", "日期"),
-    "valid": ("still_valid", "still valid", "valid", "是否仍有效", "是否有效", "仍有效", "有效"),
+    "valid": (
+        "still_valid",
+        "still valid",
+        "valid",
+        "是否仍有效",
+        "是否有效",
+        "仍有效",
+        "有效",
+    ),
     "source": ("source", "source note", "来源", "来源说明", "出处"),
 }
-_FIELD_INDEX = {alias: key for key, aliases in _FIELD_ALIASES.items() for alias in aliases}
+_FIELD_INDEX = {
+    alias: key for key, aliases in _FIELD_ALIASES.items() for alias in aliases
+}
 _JSON_KEYS = {
     "content": ("content", "text", "memory", "value", "summary", "note"),
     "section": ("section", "category", "type", "kind", "topic"),
@@ -59,8 +87,12 @@ _JSON_KEYS = {
     "role": ("role", "author", "speaker"),
 }
 _YES = frozenset({"yes", "y", "true", "valid", "是", "有效", "仍有效", "仍然有效"})
-_NO = frozenset({"no", "n", "false", "invalid", "否", "无效", "已失效", "不再有效", "失效"})
-_PLACEHOLDERS = frozenset({"unknown", "n/a", "na", "none", "null", "无", "未知", "暂无", "-", "—"})
+_NO = frozenset(
+    {"no", "n", "false", "invalid", "否", "无效", "已失效", "不再有效", "失效"}
+)
+_PLACEHOLDERS = frozenset(
+    {"unknown", "n/a", "na", "none", "null", "无", "未知", "暂无", "-", "—"}
+)
 _DATE = re.compile(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})")
 _FENCES = ("```", "~~~")
 
@@ -95,7 +127,11 @@ def parse_explicit_date(text: str, *, leading_only: bool = False) -> str | None:
 def match_section(title: str) -> str | None:
     """Map a heading to a canonical section name via the alias table, or None."""
     cleaned = title.strip().strip("#*_`:： ").strip()
-    cleaned = cleaned.lstrip("0123456789").lstrip(".)、 ") if cleaned[:1].isdigit() else cleaned
+    cleaned = (
+        cleaned.lstrip("0123456789").lstrip(".)、 ")
+        if cleaned[:1].isdigit()
+        else cleaned
+    )
     candidates = [cleaned]
     for sep in ("/", "／", "|", "(", "（", "·"):
         candidates = [part for chunk in candidates for part in chunk.split(sep)]
@@ -151,7 +187,12 @@ class _Builder:
 
 
 def _item_from(
-    content: str, fields: dict[str, str], section: str | None, raw: str, start: int, end: int
+    content: str,
+    fields: dict[str, str],
+    section: str | None,
+    raw: str,
+    start: int,
+    end: int,
 ) -> ParsedItem:
     name = section or UNSORTED
     time_text = fields.get("time", "")
@@ -277,13 +318,21 @@ class _TextParser:
         raw = "\n".join(text for _, text in cur.lines)
         content = " ".join(part for part in cur.content if part).strip()
         if _is_garbled(raw):
-            self.failures.append(ParseFailure(raw, start, end, "garbled text (control or replacement characters)"))
+            self.failures.append(
+                ParseFailure(
+                    raw, start, end, "garbled text (control or replacement characters)"
+                )
+            )
         elif not content and cur.fields:
-            self.failures.append(ParseFailure(raw, start, end, "missing content (metadata only)"))
+            self.failures.append(
+                ParseFailure(raw, start, end, "missing content (metadata only)")
+            )
         elif not content or _is_placeholder(content):
             self.placeholders += 1
         else:
-            self.items.append(_item_from(content, cur.fields, cur.section, raw, start, end))
+            self.items.append(
+                _item_from(content, cur.fields, cur.section, raw, start, end)
+            )
 
     def _demote_preamble(self) -> None:
         """In a structured export, text before the first section is chat noise: keep it raw."""
@@ -291,7 +340,12 @@ class _TextParser:
         for item in self.items:
             if item.section == UNSORTED:
                 self.failures.append(
-                    ParseFailure(item.raw, item.line_start, item.line_end, "text outside any section")
+                    ParseFailure(
+                        item.raw,
+                        item.line_start,
+                        item.line_end,
+                        "text outside any section",
+                    )
                 )
             else:
                 kept.append(item)
@@ -301,7 +355,9 @@ class _TextParser:
 
 def _unfence(text: str) -> str:
     """Blank out code-fence marker lines, preserving line numbers."""
-    return "\n".join("" if line.strip().startswith(_FENCES) else line for line in text.split("\n"))
+    return "\n".join(
+        "" if line.strip().startswith(_FENCES) else line for line in text.split("\n")
+    )
 
 
 def _array_elements(plain: str, bracket: int) -> list[tuple[object, int, int]]:
@@ -376,7 +432,9 @@ def _json_item(obj: object, raw: str, start: int, end: int) -> ParsedItem | str:
     elif isinstance(obj, dict):
         picked = _pick(obj, _JSON_KEYS["content"])
         content = picked.strip() if isinstance(picked, str) else ""
-        meta = {k: _pick(obj, names) for k, names in _JSON_KEYS.items() if k != "content"}
+        meta = {
+            k: _pick(obj, names) for k, names in _JSON_KEYS.items() if k != "content"
+        }
     else:
         return f"unsupported JSON element ({type(obj).__name__})"
     if not content:
@@ -386,11 +444,11 @@ def _json_item(obj: object, raw: str, start: int, end: int) -> ParsedItem | str:
     if _is_placeholder(content):
         return "placeholder"
     section = match_section(str(meta["section"])) if meta.get("section") else None
-    label = section or (str(meta["section"]).strip()[:60] if meta.get("section") else None)
+    label = section or (
+        str(meta["section"]).strip()[:60] if meta.get("section") else None
+    )
     fields = {
-        key: str(meta[key])
-        for key in ("time", "source")
-        if meta.get(key) is not None
+        key: str(meta[key]) for key in ("time", "source") if meta.get(key) is not None
     }
     if meta.get("valid") is not None:
         fields["valid"] = parse_valid(meta["valid"])
@@ -412,6 +470,29 @@ def _parse_json(plain: str) -> ParseResult | None:
         start_line = plain.count("\n", 0, begin) + 1
         end_line = plain.count("\n", 0, end) + 1
         raw = plain[begin:end]
+        if isinstance(obj, dict) and isinstance(obj.get("mapping"), dict):
+            try:
+                records = list(messages([obj]))
+            except (AttributeError, TypeError, ValueError, OverflowError, OSError):
+                records = []
+            if records:
+                for record in records:
+                    fields = {
+                        "content": record.text,
+                        "role": record.role,
+                        "time": record.date,
+                        "source": record.title,
+                    }
+                    item = _json_item(fields, record.text, start_line, end_line)
+                    if isinstance(item, ParsedItem):
+                        items.append(item)
+                    elif item == "placeholder":
+                        placeholders += 1
+                    else:
+                        failures.append(
+                            ParseFailure(record.text, start_line, end_line, item)
+                        )
+                continue
         result = _json_item(obj, raw, start_line, end_line)
         if isinstance(result, ParsedItem):
             items.append(result)
@@ -438,7 +519,9 @@ def parse_export(text: str) -> ParseResult:
     scanner.run(text.split("\n"))
     warnings.extend(scanner.warnings)
     if scanner.placeholders:
-        warnings.append(f"skipped {scanner.placeholders} empty placeholder item(s) (unknown/none)")
+        warnings.append(
+            f"skipped {scanner.placeholders} empty placeholder item(s) (unknown/none)"
+        )
     if not scanner.items and not scanner.failures:
         warnings.append("no importable items found")
     return ParseResult(

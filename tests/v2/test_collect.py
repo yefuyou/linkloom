@@ -755,6 +755,13 @@ def test_collect_command_runs_once_and_reports(env: Env, monkeypatch: pytest.Mon
 
 
 def test_command_registers_only_when_cli_module_exists(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Once #153 is integrated, ``linkloom.v2.cli`` exists and importing the collect
+    # package binds it as an attribute of ``linkloom.v2``. ``from linkloom.v2 import cli``
+    # returns that attribute before consulting ``sys.modules``, so simulate the
+    # pre-#153 world by removing both the module entry and the package attribute.
+    import linkloom.v2 as v2_pkg
+
+    monkeypatch.delattr(v2_pkg, "cli", raising=False)
     monkeypatch.setitem(sys.modules, "linkloom.v2.cli", None)  # import fails
     assert command.register() is False
 
