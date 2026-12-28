@@ -114,6 +114,7 @@
     const titleEl = h("h2", { text: opts.title, attrs: { id: "dt-drawer-title", tabindex: "-1" } });
     const closeBtn = h("button", { class: "dt-btn small", text: "关闭", attrs: { type: "button", "aria-label": "关闭面板" }, on: { click: closeDrawer } });
     const panel = h("div", { class: "dt-drawer", attrs: { role: "dialog", "aria-modal": "true", "aria-labelledby": "dt-drawer-title" } },
+      h("div", { class: "dt-drawer-grabber", attrs: { "aria-hidden": "true" } }),
       h("div", { class: "dt-drawer-bar" }, titleEl, closeBtn), opts.content);
     const backdrop = h("div", { class: "dt-backdrop", on: { click: closeDrawer } });
     const onKey = (event) => {
@@ -248,15 +249,32 @@
     for (const n of nodes) {
       const p = positions.get(n.id);
       const r = n.is_hub ? 13 : 6.5 + Math.min(n.confirmed_links || 0, 4) * 1.5;
-      const label = s("text", { x: r + 5, y: 4 });
       const full = String(n.label || n.text || "");
-      label.textContent = full.length > 16 ? full.slice(0, 15) + "…" : full;
+      const chars = [...full];
+      const perLine = 16;
+      let lines;
+      if (chars.length <= perLine) lines = [full];
+      else {
+        const clipped = chars.length > perLine * 2 ? chars.slice(0, perLine * 2 - 1).concat(["…"]) : chars;
+        let cut = Math.ceil(clipped.length / 2);
+        for (let d = 0; d < 5; d += 1) {
+          const left = cut - d; const right = cut + d;
+          if (left > 4 && "，。：、· ".includes(clipped[left - 1])) { cut = left; break; }
+          if (right < clipped.length - 2 && "，。：、· ".includes(clipped[right - 1])) { cut = right; break; }
+        }
+        lines = [clipped.slice(0, cut).join(""), clipped.slice(cut).join("")];
+      }
+      const label = s("text", { x: r + 5, y: 4 });
+      lines.forEach((line, i) => label.appendChild(s("tspan", { x: r + 5, dy: i === 0 ? 0 : "1.15em" }, line)));
       label.appendChild(s("title", {}, full));
+      const pill = s("rect", { class: "dt-label-bg", rx: 6, ry: 6 });
+      const tag = s("g", { class: "dt-label" }, pill, label);
       const g = s("g", {
         class: `dt-node type-${n.type}${n.is_hub ? " hub" : ""}${marked.has(n.id) ? " match" : ""}`,
         transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`,
         tabindex: "0", role: "button", "aria-label": `${n.type_label}：${n.label || n.text}`,
-      }, s("circle", { class: "halo", r: r * 2.3 }), s("circle", { class: "core", r }), label);
+      }, s("circle", { class: "halo", r: r * 2.3 }), s("circle", { class: "core", r }), tag);
+      g._pill = pill;
       g._node = n;
       nodeEls.set(n.id, g);
       nodeLayer.appendChild(g);
@@ -276,15 +294,60 @@
       return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
     }
 
-    function placeLabels() {
-      const placed = [];
+    function syncPills() {
+      for (const el of nodeEls.values()) {
+        const label = el.querySelector("text");
+        const pill = el._pill;
+        if (!label || !pill) continue;
+        const lx = label.getAttribute("x");
+        if (lx !== null) for (const t of label.querySelectorAll("tspan")) t.setAttribute("x", lx);
+        let b;
+        try { b = label.getBBox(); } catch (err) { continue; }
+        if (!b.width) continue;
+        pill.setAttribute("x", (b.x - 4).toFixed(1));
+        pill.setAttribute("y", (b.y - 2).toFixed(1));
+        pill.setAttribute("width", (b.width + 8).toFixed(1));
+        pill.setAttribute("height", (b.height + 4).toFixed(1));
+      }
+    }
+
+    function contentBounds() {
+      let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
       for (const [id, p] of positions) {
         const el = nodeEls.get(id);
-        if (!el) continue;
-        const core = el.querySelector(".core");
+        const core = el && el.querySelector(".core");
         const rad = core ? Number(core.getAttribute("r")) || 8 : 8;
-        placed.push({ x0: p.x - rad - 2, y0: p.y - rad - 2, x1: p.x + rad + 2, y1: p.y + rad + 2 });
+        x0 = Math.min(x0, p.x - rad); y0 = Math.min(y0, p.y - rad);
+        x1 = Math.max(x1, p.x + rad); y1 = Math.max(y1, p.y + rad);
+        const label = el && el.querySelector("text");
+        if (!label) continue;
+        const tag = el.querySelector(".dt-label") || label;
+        const box = tag.getBoundingClientRect();
+        const svgBox = svg.getBoundingClientRect();
+        if (box.width && view.k && svgBox.width) {
+          const lx0 = (box.left - svgBox.left - view.tx) / view.k;
+          const ly0 = (box.top - svgBox.top - view.ty) / view.k;
+          const lx1 = (box.right - svgBox.left - view.tx) / view.k;
+          const ly1 = (box.bottom - svgBox.top - view.ty) / view.k;
+          x0 = Math.min(x0, lx0 - 4); y0 = Math.min(y0, ly0 - 2);
+          x1 = Math.max(x1, lx1 + 4); y1 = Math.max(y1, ly1 + 2);
+        }
       }
+      return { x0, y0, x1, y1 };
+    }
+
+    function screenRect(el) {
+      const b = el.getBoundingClientRect();
+      return { x0: b.left, y0: b.top, x1: b.right, y1: b.bottom };
+    }
+
+    function placeLabels() {
+      const cores = [];
+      for (const [id, el] of nodeEls) {
+        const core = el.querySelector(".core");
+        if (core) cores.push({ id, rect: screenRect(core) });
+      }
+      const placed = [];
       const order = [...nodeEls.entries()].sort((a, b) => {
         const ah = a[1].classList.contains("hub") ? 0 : 1;
         const bh = b[1].classList.contains("hub") ? 0 : 1;
@@ -292,34 +355,65 @@
       });
       for (const [id, el] of order) {
         const label = el.querySelector("text");
-        const p = positions.get(id);
-        if (!label || !p) continue;
+        if (!label) continue;
         const core = el.querySelector(".core");
         const rad = core ? Number(core.getAttribute("r")) || 8 : 8;
-        let box;
-        try { box = label.getBBox(); } catch (err) { continue; }
-        const w = box.width || 40;
-        const h = box.height || 12;
         const gap = rad + 5;
-        const candidates = [
-          { x: gap, y: 4, anchor: "start", rect: { x0: p.x + gap, y0: p.y + 4 - h * 0.8, x1: p.x + gap + w, y1: p.y + 4 + h * 0.25 } },
-          { x: -gap, y: 4, anchor: "end", rect: { x0: p.x - gap - w, y0: p.y + 4 - h * 0.8, x1: p.x - gap, y1: p.y + 4 + h * 0.25 } },
-          { x: 0, y: rad + h + 2, anchor: "middle", rect: { x0: p.x - w / 2, y0: p.y + rad + 2, x1: p.x + w / 2, y1: p.y + rad + 2 + h } },
-          { x: 0, y: -(rad + 4), anchor: "middle", rect: { x0: p.x - w / 2, y0: p.y - rad - 4 - h, x1: p.x + w / 2, y1: p.y - rad - 4 } },
+        let lh = 14;
+        try { lh = label.getBBox().height || 14; } catch (err) { /* keep default */ }
+        const beside = [
+          { x: gap, y: 4, anchor: "start" },
+          { x: -gap, y: 4, anchor: "end" },
         ];
-        let chosen = candidates[0];
+        const stacked = [
+          { x: 0, y: rad + lh * 0.75 + 4, anchor: "middle" },
+          { x: 0, y: -(rad + 6), anchor: "middle" },
+        ];
+        const candidates = (view.w < 480 ? stacked.concat(beside) : beside.concat(stacked)).concat([
+          { x: gap, y: rad + lh * 0.7 + 2, anchor: "start" },
+          { x: -gap, y: rad + lh * 0.7 + 2, anchor: "end" },
+        ]);
+        let best = null;
+        let bestScore = Infinity;
         for (const c of candidates) {
-          if (!placed.some((q) => overlaps(c.rect, q))) { chosen = c; break; }
+          label.setAttribute("x", c.x.toFixed(1));
+          label.setAttribute("y", c.y.toFixed(1));
+          label.setAttribute("text-anchor", c.anchor);
+          const lx = label.getAttribute("x");
+          for (const t of label.querySelectorAll("tspan")) t.setAttribute("x", lx);
+          const rect = screenRect(label);
+          let score = 0;
+          for (const other of cores) {
+            if (other.id !== id && overlaps(rect, other.rect)) score += 2;
+          }
+          for (const q of placed) if (overlaps(rect, q)) score += 3;
+          if (score < bestScore) { bestScore = score; best = c; }
+          if (score === 0) break;
         }
-        label.setAttribute("x", chosen.x.toFixed(1));
-        label.setAttribute("y", chosen.y.toFixed(1));
-        label.setAttribute("text-anchor", chosen.anchor);
-        placed.push(chosen.rect);
+        label.setAttribute("x", best.x.toFixed(1));
+        label.setAttribute("y", best.y.toFixed(1));
+        label.setAttribute("text-anchor", best.anchor);
+        for (const t of label.querySelectorAll("tspan")) t.setAttribute("x", best.x.toFixed(1));
+        placed.push(screenRect(label));
+      }
+    }
+
+    function scaleLabels() {
+      const k = view.k || 1;
+      const font = view.w < 480 ? 14 : 11;
+      const target = view.w < 480 ? 12.5 : 11;
+      const f = 1;
+      for (const el of nodeEls.values()) {
+        const tag = el.querySelector(".dt-label");
+        if (!tag) continue;
+        if (f <= 1.02) tag.removeAttribute("transform");
+        else tag.setAttribute("transform", `scale(${f.toFixed(3)})`);
       }
     }
 
     function apply() {
       world.setAttribute("transform", `translate(${view.tx.toFixed(1)} ${view.ty.toFixed(1)}) scale(${view.k.toFixed(3)})`);
+      scaleLabels();
       root.classList.toggle("zoomed", view.k >= 1.35 || Boolean(opts.mini));
     }
 
@@ -343,20 +437,66 @@
       return false;
     }
 
+    function wrapLabel(full, perLine) {
+      const chars = [...String(full || "")];
+      if (chars.length <= perLine) return [String(full || "")];
+      const clipped = chars.length > perLine * 2 ? chars.slice(0, perLine * 2 - 1).concat(["…"]) : chars;
+      let cut = Math.ceil(clipped.length / 2);
+      for (let d = 0; d < 5; d += 1) {
+        const left = cut - d; const right = cut + d;
+        if (left > 3 && "，。：、· ".includes(clipped[left - 1])) { cut = left; break; }
+        if (right < clipped.length - 2 && "，。：、· ".includes(clipped[right - 1])) { cut = right; break; }
+      }
+      return [clipped.slice(0, cut).join(""), clipped.slice(cut).join("")];
+    }
+
+    function reflowLabels() {
+      const perLine = view.w < 480 ? 8 : 16;
+      for (const el of nodeEls.values()) {
+        const label = el.querySelector("text");
+        const n = el._node;
+        if (!label || !n) continue;
+        const lines = wrapLabel(n.label || n.text || "", perLine);
+        const title = label.querySelector("title");
+        const x = label.getAttribute("x") || "0";
+        label.replaceChildren();
+        lines.forEach((line, i) => label.appendChild(s("tspan", { x, dy: i === 0 ? 0 : "1.15em" }, line)));
+        if (title) label.appendChild(title);
+        else label.appendChild(s("title", {}, String(n.label || n.text || "")));
+      }
+    }
+
     function fit() {
       if (!nodes.length) return;
-      let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
-      for (const p of positions.values()) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
-      const pad = 70;
-      const bw = Math.max(x1 - x0, 1) + pad * 2;
-      const bh = Math.max(y1 - y0, 1) + pad * 2;
-      view.k = Math.max(0.2, Math.min(view.w / bw, view.h / bh, opts.mini ? 1.3 : 1.6));
+      measure();
+      reflowLabels();
+      // Two passes: labels are placed for the current scale, then the view is refit around nodes + labels.
+      for (let pass = 0; pass < 2; pass += 1) {
+        const { x0, y0, x1, y1 } = contentBounds();
+        const pad = view.w < 480 ? 40 : 52;
+        const bw = Math.max(x1 - x0, 1);
+        const bh = Math.max(y1 - y0, 1);
+        view.k = Math.max(0.2, Math.min((view.w - pad * 2) / bw, (view.h - pad * 2) / bh, opts.mini ? 1.3 : 1.6));
+        view.tx = view.w / 2 - ((x0 + x1) / 2) * view.k;
+        view.ty = view.h / 2 - ((y0 + y1) / 2) * view.k;
+        apply();
+        placeLabels();
+        keepLabelsInside();
+        separateLabels();
+        syncTspans();
+        placeLabels();
+        syncTspans();
+        syncPills();
+      }
+      const { x0, y0, x1, y1 } = contentBounds();
+      const pad = view.w < 480 ? 40 : 52;
+      const bw = Math.max(x1 - x0, 1);
+      const bh = Math.max(y1 - y0, 1);
+      view.k = Math.max(0.2, Math.min((view.w - pad * 2) / bw, (view.h - pad * 2) / bh, opts.mini ? 1.3 : 1.6));
       view.tx = view.w / 2 - ((x0 + x1) / 2) * view.k;
       view.ty = view.h / 2 - ((y0 + y1) / 2) * view.k;
       apply();
-      placeLabels();
-      keepLabelsInside();
-      separateLabels();
+      syncPills();
     }
 
     function separateLabels() {
@@ -381,6 +521,15 @@
         if (!moved) break;
       }
       keepLabelsInside();
+    }
+
+    function syncTspans() {
+      for (const el of nodeEls.values()) {
+        const label = el.querySelector("text");
+        if (!label) continue;
+        const x = label.getAttribute("x") || "0";
+        for (const t of label.querySelectorAll("tspan")) t.setAttribute("x", x);
+      }
     }
 
     function keepLabelsInside() {
@@ -518,7 +667,7 @@
     fit();
     if (typeof ResizeObserver === "function") {
       let first = true;
-      new ResizeObserver(() => { if (measure() && first) { first = false; fit(); } }).observe(root);
+      new ResizeObserver(() => { if (measure() || first) { first = false; fit(); } }).observe(root);
     } else if (typeof requestAnimationFrame === "function") {
       requestAnimationFrame(() => { if (measure()) fit(); });
     }
@@ -736,12 +885,38 @@
     }).catch(() => { /* leaves the records pending */ });
   }
 
+  /** Show the backend guide in Chinese. File paths stay exactly as the backend gives them. */
+  function guideText(key, raw) {
+    const text = String(raw || "");
+    const path = (value) => {
+      const code = h("code", { class: "dt-path" });
+      const parts = String(value).split(/(?<=\/)/);
+      parts.forEach((part) => {
+        code.append(part);
+        if (part.endsWith("/")) code.append(h("wbr"));
+      });
+      return code;
+    };
+    if (key === "chatgpt") {
+      const m = text.match(/conversations\.json/);
+      return h("p", {}, "打开「设置 > 数据管理 > 导出数据」，解压下载的压缩包，然后选择其中的 ", path(m ? m[0] : "conversations.json"), h("span", { class: "dt-nowrap", text: "。" }));
+    }
+    if (key === "claude_code" || key === "codex") {
+      const where = key === "claude_code" ? "Claude Code 的对话记录在本机的 " : "Codex 的对话记录在本机的 ";
+      return h("p", {}, where, path(text.trim()), "。");
+    }
+    if (key === "privacy") {
+      return h("p", { text: "只有你亲手选中的文件才会被读取。DreamTapir 食梦貘不会扫描你的磁盘。" });
+    }
+    return h("p", { text });
+  }
+
   /** Where to find the files, in plain words, straight from the backend. */
   function fileGuide() {
     const box = h("div", { class: "dt-help" });
     const titles = [["chatgpt", "ChatGPT"], ["claude_code", "Claude Code"], ["codex", "Codex"], ["privacy", "隐私"]];
     api("/import/guide").then((data) => {
-      box.replaceChildren(...titles.filter(([k]) => data[k]).map(([k, t]) => h("div", { class: "dt-card" }, h("h3", { text: t }), h("p", { text: data[k] }))));
+      box.replaceChildren(...titles.filter(([k]) => data[k]).map(([k, t]) => h("div", { class: "dt-card" }, h("h3", { text: t }), guideText(k, data[k]))));
     }).catch((err) => box.replaceChildren(h("p", { class: "dt-error", text: err.message })));
     return box;
   }
